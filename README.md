@@ -179,8 +179,15 @@ Ubuntu Server is the production target because it provides the Linux networking 
 | Web console | Implemented | Token status, node refresh, multidimensional filters, reset filters, batch reachability scanning, connect, disconnect, favorites, settings, logs, health, and exit IP checks. |
 | VPNGate catalog | Implemented | Fetches and parses the public VPNGate CSV/OpenVPN catalog from `VGL_CATALOG_URL`. |
 | OpenVPN management | Implemented | Decodes selected node config, starts OpenVPN, waits for readiness, and stores runtime state. |
-| Local relay | Implemented | One local port supports SOCKS5 and HTTP proxy traffic on `127.0.0.1:19080`. |
+| Local relay | Implemented | One local port supports SOCKS5 and HTTP proxy traffic on `127.0.0.1:19080`, with optional auth. |
 | Linux tunnel binding | Implemented | Relay outbound sockets bind to the tun device with `SO_BINDTODEVICE`. |
+| Tunnel failover watchdog | Implemented | Detects OpenVPN exit and probes the exit IP; auto-switches to a healthy node and blacklists the dead one. |
+| Concurrent node probing | Implemented | TCP nodes via `connect()`, UDP nodes via a brief throwaway OpenVPN handshake, fanned out concurrently. |
+| Relay authentication | Implemented | Optional SOCKS5 user/pass (RFC 1929) and HTTP Basic, constant-time compared. |
+| DNS-over-tunnel | Implemented | Hostnames are resolved through a tunnel-bound DNS query to avoid DNS leaks. |
+| Geo/ASN enrichment | Implemented | Node IPs enriched via `ip-api.com`, with a residential/hosting routing filter. |
+| Catalog upstream proxy | Implemented | Fetch via `VGL_UPSTREAM_PROXY` when `vpngate.net` is blocked or polluted. |
+| Structured diagnostics | Implemented | Categorized, hint-bearing error codes surfaced in the console, plus DNS self-heal. |
 | mieru / hysteria2 integration | Documented | Example upstream configs are provided in `examples/`. |
 | API token auth | Implemented | `Authorization: Bearer <token>` and `x-vgl-token` are supported. |
 | CI release artifacts | Implemented | Builds Ubuntu amd64/arm64 deb packages and experimental Windows x64 zip. |
@@ -449,6 +456,20 @@ VGL_CATALOG_URL=https://www.vpngate.net/api/iphone/
 OPENVPN_CMD=openvpn
 OPENVPN_AUTH_USER=vpn
 OPENVPN_AUTH_PASS=vpn
+# Relay auth (leave empty to disable), concurrency, and failover tuning:
+VGL_RELAY_USER=
+VGL_RELAY_PASS=
+VGL_RELAY_MAX_CONNECTIONS=256
+VGL_UPSTREAM_PROXY=
+VGL_HEALTH_INTERVAL_SECONDS=30
+VGL_HEALTH_FAIL_THRESHOLD=2
+VGL_BLACKLIST_TTL_SECONDS=1800
+VGL_DNS_OVER_TUN=on
+VGL_DNS_SERVER=1.1.1.1
+VGL_DEEP_PROBE=on
+VGL_PROBE_CONCURRENCY=6
+VGL_PROBE_TIMEOUT_SECONDS=8
+VGL_ENRICH_ENABLED=on
 ```
 
 ## API Testing

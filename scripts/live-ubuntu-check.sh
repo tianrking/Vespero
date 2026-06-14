@@ -124,4 +124,32 @@ fi
 echo "== API exit IP check =="
 api GET /api/exit_ip | python3 -m json.tool
 
+echo "== watchdog failover check (opt-in) =="
+if [ "${VGL_CHECK_WATCHDOG:-off}" = "on" ]; then
+  BEFORE_NODE="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("active_node_id") or "")' "$TMP_DIR/status.json")"
+  BEFORE_IP="$EXIT_IP"
+  pkill -x openvpn 2>/dev/null || true
+  echo "killed openvpn; waiting up to 90s for the watchdog to fail over..."
+  SWITCHED=""
+  AFTER_IP=""
+  for _ in $(seq 1 18); do
+    sleep 5
+    api GET /api/status > "$TMP_DIR/status2.json" 2>/dev/null || true
+    AFTER_NODE="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("active_node_id") or "")' "$TMP_DIR/status2.json" 2>/dev/null || true)"
+    AFTER_IP="$(curl -fsS --max-time 8 -x "socks5h://$RELAY" https://api.ipify.org 2>/dev/null || true)"
+    if [ -n "$AFTER_NODE" ] && [ "$AFTER_NODE" != "$BEFORE_NODE" ] && [ -n "$AFTER_IP" ] && [ "$AFTER_IP" != "$BEFORE_IP" ]; then
+      SWITCHED="$AFTER_NODE"
+      break
+    fi
+  done
+  if [ -z "$SWITCHED" ]; then
+    echo "watchdog did not fail over to a new node within 90s" >&2
+    api GET /api/logs | python3 -m json.tool || true
+    exit 1
+  fi
+  echo "watchdog switched: $BEFORE_NODE -> $SWITCHED (exit IP changed)"
+else
+  echo "skipped (set VGL_CHECK_WATCHDOG=on to enable; disruptive — kills the active tunnel)"
+fi
+
 echo "live check passed"
