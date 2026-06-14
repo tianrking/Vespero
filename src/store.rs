@@ -1,10 +1,10 @@
-use std::{collections::HashMap, path::Path, sync::Arc};
+use std::{path::Path, sync::Arc};
 
 use tokio::sync::{Mutex, RwLock, watch};
 
 use crate::{
     config::Config,
-    model::{CachedIpInfo, GatewaySettings, LogEntry, Node, RuntimeStatus},
+    model::{GatewaySettings, LogEntry, Node, RuntimeStatus},
     openvpn::OpenVpnRuntime,
 };
 
@@ -24,8 +24,6 @@ pub struct AppState {
     pub tunnel_health_tx: watch::Sender<bool>,
     /// P1-1: pool of temporary tun device names used by deep UDP probes.
     pub tun_pool: Arc<std::sync::Mutex<Vec<String>>>,
-    /// P2-1: in-memory mirror of the on-disk IP geo/ASN cache.
-    pub ip_cache: Arc<RwLock<HashMap<String, CachedIpInfo>>>,
 }
 
 impl AppState {
@@ -48,7 +46,6 @@ impl AppState {
             connect_lock: Arc::new(Mutex::new(())),
             tunnel_health_tx: watch::channel(false).0,
             tun_pool,
-            ip_cache: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 }

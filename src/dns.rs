@@ -27,7 +27,10 @@ pub fn resolve_target(
         match dns_server.parse::<IpAddr>() {
             Ok(server) => match query_over_device(host, server, dev) {
                 Ok(ips) if !ips.is_empty() => {
-                    return Ok(ips.into_iter().map(|ip| SocketAddr::new(ip, port)).collect());
+                    return Ok(ips
+                        .into_iter()
+                        .map(|ip| SocketAddr::new(ip, port))
+                        .collect());
                 }
                 Ok(_) => warn!("dns-over-tun: no records for {host}; falling back"),
                 Err(err) => warn!("dns-over-tun failed for {host}: {err}; falling back"),
@@ -136,7 +139,9 @@ fn parse_answers(msg: &[u8], wanted_qtype: u16) -> anyhow::Result<Vec<IpAddr>> {
     // Skip the question section.
     for _ in 0..qdcount {
         offset = skip_name(msg, offset)?;
-        offset = offset.checked_add(4).ok_or_else(|| anyhow::anyhow!("dns question overflow"))?;
+        offset = offset
+            .checked_add(4)
+            .ok_or_else(|| anyhow::anyhow!("dns question overflow"))?;
     }
     let mut out = Vec::new();
     for _ in 0..ancount {
@@ -146,8 +151,7 @@ fn parse_answers(msg: &[u8], wanted_qtype: u16) -> anyhow::Result<Vec<IpAddr>> {
         }
         let atype = u16::from_be_bytes([msg[offset], msg[offset + 1]]);
         let aclass = u16::from_be_bytes([msg[offset + 2], msg[offset + 3]]);
-        let rdlength =
-            u16::from_be_bytes([msg[offset + 8], msg[offset + 9]]) as usize;
+        let rdlength = u16::from_be_bytes([msg[offset + 8], msg[offset + 9]]) as usize;
         offset += 10;
         if offset + rdlength > msg.len() {
             bail!("dns rdata truncated");

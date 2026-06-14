@@ -36,7 +36,11 @@ pub async fn enrich_nodes(state: &AppState) {
         let mut seen = std::collections::HashSet::new();
         let mut out = Vec::new();
         for n in nodes.iter() {
-            let ip = if !n.ip.is_empty() { &n.ip } else { &n.remote_host };
+            let ip = if !n.ip.is_empty() {
+                &n.ip
+            } else {
+                &n.remote_host
+            };
             if ip.is_empty() {
                 continue;
             }
@@ -74,7 +78,11 @@ async fn apply_cache(state: &AppState, cache: &HashMap<String, CachedIpInfo>) {
     let mut nodes = state.nodes.write().await;
     let mut changed = false;
     for n in nodes.iter_mut() {
-        let ip = if !n.ip.is_empty() { &n.ip } else { &n.remote_host };
+        let ip = if !n.ip.is_empty() {
+            &n.ip
+        } else {
+            &n.remote_host
+        };
         let Some(info) = cache.get(ip) else {
             continue;
         };
@@ -140,10 +148,10 @@ async fn query_batch(ips: &[String]) -> anyhow::Result<HashMap<String, CachedIpI
 
 fn str_field(item: &Value, keys: &[&str]) -> String {
     for k in keys {
-        if let Some(s) = item.get(k).and_then(|v| v.as_str()) {
-            if !s.is_empty() {
-                return s.to_string();
-            }
+        if let Some(s) = item.get(k).and_then(|v| v.as_str())
+            && !s.is_empty()
+        {
+            return s.to_string();
         }
     }
     String::new()
@@ -191,7 +199,10 @@ async fn load_cache(path: &std::path::Path) -> HashMap<String, CachedIpInfo> {
     }
 }
 
-async fn save_cache(path: &std::path::Path, cache: &HashMap<String, CachedIpInfo>) -> anyhow::Result<()> {
+async fn save_cache(
+    path: &std::path::Path,
+    cache: &HashMap<String, CachedIpInfo>,
+) -> anyhow::Result<()> {
     let tmp = path.with_extension("tmp");
     let text = serde_json::to_string_pretty(cache)?;
     tokio::fs::write(&tmp, text).await?;

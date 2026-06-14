@@ -19,11 +19,7 @@ pub async fn select_node(state: &AppState) -> Option<String> {
     let mut candidates: Vec<&Node> = nodes
         .iter()
         .filter(|n| !matches!(n.status, NodeStatus::Failed))
-        .filter(|n| {
-            n.blacklisted_until
-                .map(|t| t <= now)
-                .unwrap_or(true)
-        })
+        .filter(|n| n.blacklisted_until.map(|t| t <= now).unwrap_or(true))
         .collect();
 
     match settings.route_mode {

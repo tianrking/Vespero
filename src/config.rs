@@ -76,16 +76,13 @@ impl Config {
                 .ok()
                 .map(|v| v.trim().to_string())
                 .filter(|v| !v.is_empty()),
-            relay_pass: env::var("VGL_RELAY_PASS")
-                .ok()
-                .filter(|v| !v.is_empty()),
+            relay_pass: env::var("VGL_RELAY_PASS").ok().filter(|v| !v.is_empty()),
             relay_max_connections: env_usize("VGL_RELAY_MAX_CONNECTIONS", 256),
             blacklist_ttl: env_duration("VGL_BLACKLIST_TTL_SECONDS", 1800),
             health_interval: env_duration("VGL_HEALTH_INTERVAL_SECONDS", 30),
             health_fail_threshold: env_u32("VGL_HEALTH_FAIL_THRESHOLD", 2),
             dns_over_tun: env_bool("VGL_DNS_OVER_TUN", true),
-            dns_server: env::var("VGL_DNS_SERVER")
-                .unwrap_or_else(|_| "1.1.1.1".to_string()),
+            dns_server: env::var("VGL_DNS_SERVER").unwrap_or_else(|_| "1.1.1.1".to_string()),
             deep_probe: env_bool("VGL_DEEP_PROBE", true),
             probe_concurrency: env_usize("VGL_PROBE_CONCURRENCY", 6),
             probe_timeout: env_duration("VGL_PROBE_TIMEOUT_SECONDS", 8),

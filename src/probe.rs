@@ -97,7 +97,12 @@ async fn measure(state: &AppState, node: &Node) -> NodeTestResult {
 async fn probe_via_tcp(node: &Node) -> NodeTestResult {
     let started = Instant::now();
     let target = format!("{}:{}", node.remote_host, node.remote_port);
-    match timeout(Duration::from_secs(5), tokio::net::TcpStream::connect(&target)).await {
+    match timeout(
+        Duration::from_secs(5),
+        tokio::net::TcpStream::connect(&target),
+    )
+    .await
+    {
         Ok(Ok(_)) => NodeTestResult {
             id: node.id.clone(),
             ok: true,

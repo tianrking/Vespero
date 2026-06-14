@@ -65,11 +65,16 @@ pub async fn connect_node(state: &AppState, node_id: &str) -> anyhow::Result<Str
         }
     };
     let mut lines = BufReader::new(stdout).lines();
+    let mut tail: Vec<String> = Vec::new();
     let deadline = state.cfg.connect_timeout;
     let ready = timeout(deadline, async {
         while let Some(line) = lines.next_line().await? {
             let lower = line.to_ascii_lowercase();
             info!(target: "openvpn", "{line}");
+            if tail.len() >= 24 {
+                tail.remove(0);
+            }
+            tail.push(line.clone());
             if lower.contains("initialization sequence completed") {
                 return anyhow::Ok(());
             }
@@ -129,6 +134,7 @@ pub async fn connect_node(state: &AppState, node_id: &str) -> anyhow::Result<Str
                 runtime.active_node_id = Some(node.id.clone());
                 runtime.connecting = false;
                 runtime.last_message = format!("connected {}", node.id);
+                runtime.last_diagnosis = None;
                 save_runtime(&state.cfg, &runtime).await.ok();
             }
             state
@@ -139,16 +145,28 @@ pub async fn connect_node(state: &AppState, node_id: &str) -> anyhow::Result<Str
         }
         Ok(Err(err)) => {
             child.kill().await.ok();
+            set_failure_diagnosis(state, &tail).await;
             mark_failed(state, &node, err.to_string()).await;
             Err(err)
         }
         Err(_) => {
             child.kill().await.ok();
             let msg = format!("openvpn timeout after {}s", deadline.as_secs());
+            set_failure_diagnosis(state, &tail).await;
             mark_failed(state, &node, msg.clone()).await;
             bail!(msg)
         }
     }
+}
+
+/// P2-3: attach a categorized diagnosis (derived from the OpenVPN log tail) to
+/// the runtime status so the UI can show an actionable hint instead of a raw
+/// error string.
+async fn set_failure_diagnosis(state: &AppState, tail: &[String]) {
+    let diag = crate::diagnostics::diagnose_openvpn_failure(&tail.join("\n"));
+    let mut runtime = state.runtime.write().await;
+    runtime.last_diagnosis = Some(diag);
+    let _ = save_runtime(&state.cfg, &runtime).await;
 }
 
 /// Stop the active OpenVPN session. Acquires the connect lock so it cannot

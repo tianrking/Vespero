@@ -164,7 +164,11 @@ async fn handle_socks5(mut client: TcpStream, opts: &Arc<RelayOpts>) -> anyhow::
     Ok(())
 }
 
-async fn handle_http(mut client: TcpStream, first: u8, opts: &Arc<RelayOpts>) -> anyhow::Result<()> {
+async fn handle_http(
+    mut client: TcpStream,
+    first: u8,
+    opts: &Arc<RelayOpts>,
+) -> anyhow::Result<()> {
     let header = read_http_header(&mut client, first).await?;
     let header_end = header
         .windows(4)
@@ -331,7 +335,11 @@ fn http_basic_auth_ok(headers: &[&str], opts: &RelayOpts) -> bool {
     false
 }
 
-async fn connect_via_device(host: &str, port: u16, opts: &Arc<RelayOpts>) -> anyhow::Result<TcpStream> {
+async fn connect_via_device(
+    host: &str,
+    port: u16,
+    opts: &Arc<RelayOpts>,
+) -> anyhow::Result<TcpStream> {
     let host = host.to_string();
     let dev = opts.tunnel_device.clone();
     let dns_over_tun = opts.dns_over_tun;

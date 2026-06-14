@@ -7,7 +7,6 @@ use axum::{
 };
 use serde_json::json;
 use std::collections::HashMap;
-use tokio::net::TcpStream;
 use tower_http::{services::ServeDir, trace::TraceLayer};
 
 use crate::{
@@ -16,8 +15,7 @@ use crate::{
         ConnectRequest, FavoriteRequest, GatewaySettings, Node, NodeStatus, NodeTestBatchRequest,
     },
     openvpn::{connect_node, stop_openvpn},
-    probe,
-    selection,
+    probe, selection,
     store::{AppState, save_nodes, save_runtime, save_settings, unix_now},
 };
 
@@ -125,7 +123,7 @@ async fn health(State(state): State<AppState>, headers: HeaderMap) -> impl IntoR
     if authorize(&state, &headers).is_err() {
         return unauthorized_response();
     }
-    let relay_ok = TcpStream::connect(state.cfg.relay_addr).await.is_ok();
+    let relay_ok = selection::relay_listening(&state).await;
     let runtime = state.runtime.read().await.clone();
     Json(json!({
         "ok": relay_ok,
@@ -265,7 +263,18 @@ async fn disconnect(State(state): State<AppState>, headers: HeaderMap) -> impl I
 }
 
 pub async fn do_refresh(state: &AppState) -> anyhow::Result<usize> {
-    let mut fresh_nodes = fetch_nodes(&state.cfg).await?;
+    let mut fresh_nodes = match fetch_nodes(&state.cfg).await {
+        Ok(n) => n,
+        Err(err) => {
+            // P2-3: attach a structured diagnosis so the UI can show a hint.
+            let diag = crate::diagnostics::diagnose_api_failure(&err);
+            let mut runtime = state.runtime.write().await;
+            runtime.last_diagnosis = Some(diag);
+            runtime.last_message = format!("refresh failed: {err}");
+            let _ = save_runtime(&state.cfg, &runtime).await;
+            return Err(err);
+        }
+    };
     let settings = state.settings.read().await.clone();
     let active_id = state.runtime.read().await.active_node_id.clone();
     let count = fresh_nodes.len();
@@ -275,8 +284,7 @@ pub async fn do_refresh(state: &AppState) -> anyhow::Result<usize> {
         // discarding it. Status is recomputed (active/favorite), but measured
         // latency, blacklist TTL, and enriched IP info are carried over from
         // the prior node with the same id.
-        let prior: HashMap<String, &Node> =
-            guard.iter().map(|n| (n.id.clone(), n)).collect();
+        let prior: HashMap<String, &Node> = guard.iter().map(|n| (n.id.clone(), n)).collect();
         for node in fresh_nodes.iter_mut() {
             if Some(&node.id) == active_id.as_ref() {
                 node.status = NodeStatus::Active;

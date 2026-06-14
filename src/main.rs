@@ -1,5 +1,6 @@
 mod catalog;
 mod config;
+mod diagnostics;
 mod dns;
 mod enrich;
 mod model;
@@ -12,7 +13,7 @@ mod store;
 mod watchdog;
 
 use tokio::net::TcpListener;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 use tracing_subscriber::{EnvFilter, fmt};
 
 use crate::{
@@ -32,6 +33,12 @@ async fn main() -> anyhow::Result<()> {
 
     let cfg = Config::from_env()?;
     ensure_dirs(&cfg).await?;
+
+    // P2-3: best-effort startup self-checks (self-heal DNS, flag local obstructions).
+    let _ = diagnostics::check_and_fix_dns().await;
+    if let Some(d) = diagnostics::diagnose_local_obstructions(cfg.relay_addr) {
+        warn!("startup obstruction [{} {}] {}", d.code, d.tag, d.message);
+    }
 
     let state = AppState::new(cfg.clone());
     {
