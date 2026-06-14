@@ -198,6 +198,34 @@ code {
   white-space: nowrap;
 }
 
+.diagnosis {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  background: rgba(248, 113, 113, 0.08);
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  border-radius: 8px;
+  color: var(--ink);
+}
+
+.diagnosis svg { color: var(--red); flex-shrink: 0; margin-top: 2px; }
+
+.diagnosis strong {
+  display: block;
+  font-size: 13px;
+  word-break: break-word;
+}
+
+.diagnosis p {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 12.5px;
+  word-break: break-word;
+}
+
+
 .actions {
   display: flex;
   align-items: center;

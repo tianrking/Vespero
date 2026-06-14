@@ -22,6 +22,14 @@ import "./styles.css";
 
 type NodeStatus = "new" | "available" | "failed" | "active";
 type RouteMode = "auto" | "fixed_country" | "fixed_node" | "favorites";
+type RouteIpType = "all" | "residential" | "hosting";
+
+type Diagnosis = {
+  code: number;
+  tag: string;
+  message: string;
+  hint?: string;
+};
 
 type Node = {
   id: string;
@@ -39,6 +47,8 @@ type Node = {
   latency_ms: number | null;
   status: NodeStatus;
   last_error: string | null;
+  ip_type?: string;
+  owner?: string;
 };
 
 type RuntimeStatus = {
@@ -50,6 +60,8 @@ type RuntimeStatus = {
   last_refresh_at: number | null;
   node_count: number;
   auth_enabled: boolean;
+  last_diagnosis?: Diagnosis | null;
+  relay_auth_enabled?: boolean;
 };
 
 type Settings = {
@@ -59,6 +71,7 @@ type Settings = {
   fixed_node_id: string;
   favorite_node_ids: string[];
   fallback_to_any: boolean;
+  routing_ip_type: RouteIpType;
 };
 
 type LogEntry = {
@@ -85,7 +98,8 @@ const emptySettings: Settings = {
   country: "",
   fixed_node_id: "",
   favorite_node_ids: [],
-  fallback_to_any: true
+  fallback_to_any: true,
+  routing_ip_type: "all"
 };
 
 function App() {
@@ -362,10 +376,20 @@ function App() {
       <main className="main">
         <section className="metrics">
           <Metric icon={<Router />} label="Active Route" value={activeNode?.country_short || status?.active_node_id || "-"} hint={activeNode?.remote_host || "No tunnel selected"} />
-          <Metric icon={<Wifi />} label="Relay" value={status?.relay_addr || "-"} hint={relayOk === null ? "Not checked" : relayOk ? "Listening" : "Down"} />
+          <Metric icon={<Wifi />} label="Relay" value={status?.relay_addr || "-"} hint={`${relayOk === null ? "Not checked" : relayOk ? "Listening" : "Down"}${status?.relay_auth_enabled ? " · auth on" : ""}`} />
           <Metric icon={<Server />} label="Routes" value={String(status?.node_count || nodes.length)} hint={`${summary.reachable} reachable, ${favorites.size} favorites`} />
           <Metric icon={<Gauge />} label="Exit IP" value={exitIp} hint={notice} />
         </section>
+
+        {status?.last_diagnosis && (
+          <section className="diagnosis">
+            <Ban size={18} />
+            <div>
+              <strong>[{status.last_diagnosis.code} {status.last_diagnosis.tag}] {status.last_diagnosis.message}</strong>
+              {status.last_diagnosis.hint ? <p>{status.last_diagnosis.hint}</p> : null}
+            </div>
+          </section>
+        )}
 
         <section className="actions">
           <button className="primary" disabled={Boolean(busy)} onClick={refreshRoutes}><RefreshCw size={16} /> Refresh</button>
@@ -453,6 +477,7 @@ function App() {
                     <th>Country</th>
                     <th>Endpoint</th>
                     <th>Proto</th>
+                    <th>Type</th>
                     <th>Latency</th>
                     <th>Score</th>
                     <th>Speed</th>
@@ -463,7 +488,7 @@ function App() {
                 <tbody>
                   {filteredNodes.length === 0 && (
                     <tr>
-                      <td className="emptyCell" colSpan={11}>No routes match the current filters.</td>
+                      <td className="emptyCell" colSpan={12}>No routes match the current filters.</td>
                     </tr>
                   )}
                   {filteredNodes.map((node) => (
@@ -478,6 +503,7 @@ function App() {
                       <td><strong>{node.country_short || "-"}</strong><span>{node.country}</span></td>
                       <td><code>{node.remote_host}:{node.remote_port}</code><small>{node.id}</small></td>
                       <td>{node.proto}</td>
+                      <td title={node.owner || undefined}>{node.ip_type || "-"}</td>
                       <td>{node.latency_ms ? `${node.latency_ms} ms` : node.ping ? `${node.ping} ms` : "-"}</td>
                       <td>{node.score}</td>
                       <td>{formatSpeed(node.speed)}</td>
@@ -511,6 +537,13 @@ function App() {
               </Field>
               <Field label="Fixed node">
                 <input value={settings.fixed_node_id} onChange={(event) => setSettings({ ...settings, fixed_node_id: event.target.value })} placeholder="Node ID" />
+              </Field>
+              <Field label="IP type">
+                <select value={settings.routing_ip_type} onChange={(event) => setSettings({ ...settings, routing_ip_type: event.target.value as RouteIpType })}>
+                  <option value="all">Any IP type</option>
+                  <option value="residential">Residential / mobile</option>
+                  <option value="hosting">Hosting / datacenter</option>
+                </select>
               </Field>
               <label className="check"><input type="checkbox" checked={settings.connection_enabled} onChange={(event) => setSettings({ ...settings, connection_enabled: event.target.checked })} /> Enable auto connection</label>
               <label className="check"><input type="checkbox" checked={settings.fallback_to_any} onChange={(event) => setSettings({ ...settings, fallback_to_any: event.target.checked })} /> Fallback from favorites</label>
