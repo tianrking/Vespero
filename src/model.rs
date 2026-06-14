@@ -20,6 +20,22 @@ pub struct Node {
     pub latency_ms: Option<u128>,
     pub status: NodeStatus,
     pub last_error: Option<String>,
+    /// P1-4: epoch seconds until which this node is temporarily skipped by the selector.
+    #[serde(default)]
+    pub blacklisted_until: Option<i64>,
+    /// P2-1: geo/ASN enrichment fields populated by `enrich::enrich_nodes`.
+    #[serde(default)]
+    pub owner: String,
+    #[serde(default)]
+    pub asn: String,
+    #[serde(default)]
+    pub as_name: String,
+    #[serde(default)]
+    pub location: String,
+    #[serde(default)]
+    pub ip_type: String,
+    #[serde(default)]
+    pub quality: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -41,6 +57,12 @@ pub struct RuntimeStatus {
     pub last_refresh_at: Option<i64>,
     pub node_count: usize,
     pub auth_enabled: bool,
+    /// P2-3: structured diagnosis attached to the most recent failure (if any).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_diagnosis: Option<Diagnosis>,
+    /// P1-2: true when the local relay requires SOCKS5/HTTP auth credentials.
+    #[serde(default)]
+    pub relay_auth_enabled: bool,
 }
 
 impl RuntimeStatus {
@@ -54,8 +76,39 @@ impl RuntimeStatus {
             last_refresh_at: None,
             node_count: 0,
             auth_enabled,
+            last_diagnosis: None,
+            relay_auth_enabled: false,
         }
     }
+}
+
+/// P2-3: a structured, code-tagged diagnosis surfaced to the UI in place of raw error strings.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Diagnosis {
+    pub code: i32,
+    pub tag: String,
+    pub message: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub hint: String,
+}
+
+/// P2-1: cached geo/ASN lookup result keyed by IP in `ip_cache.json`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CachedIpInfo {
+    #[serde(default)]
+    pub owner: String,
+    #[serde(default)]
+    pub asn: String,
+    #[serde(default)]
+    pub as_name: String,
+    #[serde(default)]
+    pub location: String,
+    #[serde(default)]
+    pub ip_type: String,
+    #[serde(default)]
+    pub quality: String,
+    #[serde(default)]
+    pub cached_at: i64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -76,6 +129,9 @@ pub struct GatewaySettings {
     pub fixed_node_id: String,
     pub favorite_node_ids: BTreeSet<String>,
     pub fallback_to_any: bool,
+    /// P2-1: restrict selection by enriched IP type (all/residential/hosting).
+    #[serde(default)]
+    pub routing_ip_type: RouteIpType,
 }
 
 impl Default for GatewaySettings {
@@ -87,6 +143,7 @@ impl Default for GatewaySettings {
             fixed_node_id: String::new(),
             favorite_node_ids: BTreeSet::new(),
             fallback_to_any: true,
+            routing_ip_type: RouteIpType::All,
         }
     }
 }
@@ -98,6 +155,15 @@ pub enum RouteMode {
     FixedCountry,
     FixedNode,
     Favorites,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum RouteIpType {
+    #[default]
+    All,
+    Residential,
+    Hosting,
 }
 
 #[derive(Debug, Deserialize)]

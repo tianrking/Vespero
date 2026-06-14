@@ -1,45 +1,120 @@
 use std::{
     io,
-    net::{IpAddr, SocketAddr, TcpStream as StdTcpStream, ToSocketAddrs},
+    net::{IpAddr, SocketAddr, TcpStream as StdTcpStream},
+    sync::Arc,
     time::Duration,
 };
 
 use anyhow::{Context, bail};
+use base64::Engine;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional},
     net::{TcpListener, TcpStream},
+    sync::Semaphore,
 };
 use tracing::{debug, info, warn};
 
-pub async fn serve_relay(addr: SocketAddr, tunnel_device: String) -> anyhow::Result<()> {
+/// P1-2: optional credentials for the local relay (SOCKS5 user/pass and HTTP
+/// Basic). When both fields are present the relay requires authentication.
+#[derive(Clone, Debug, Default)]
+pub struct RelayAuth {
+    pub user: Option<String>,
+    pub pass: Option<String>,
+}
+
+impl RelayAuth {
+    pub fn enabled(&self) -> bool {
+        self.user.is_some() && self.pass.is_some()
+    }
+}
+
+/// Everything the relay needs that is derived from the host config.
+#[derive(Clone)]
+pub struct RelayOpts {
+    pub tunnel_device: String,
+    pub auth: RelayAuth,
+    pub max_conns: usize,
+    pub dns_over_tun: bool,
+    pub dns_server: String,
+}
+
+pub async fn serve_relay(addr: SocketAddr, opts: RelayOpts) -> anyhow::Result<()> {
+    let opts = Arc::new(opts);
     let listener = TcpListener::bind(addr).await?;
-    info!("TCP relay listening on {addr}, outbound device={tunnel_device}");
+    let semaphore = Arc::new(Semaphore::new(opts.max_conns.max(1)));
+    info!(
+        "TCP relay listening on {addr}, device={}, auth={}, max_conns={}",
+        opts.tunnel_device,
+        opts.auth.enabled(),
+        opts.max_conns
+    );
 
     loop {
         let (client, peer) = listener.accept().await?;
-        let dev = tunnel_device.clone();
+        // P2-4: cap concurrent relay connections. Reject (with a log line) when
+        // at capacity rather than letting the box get overloaded.
+        let permit = match semaphore.clone().try_acquire_owned() {
+            Ok(permit) => permit,
+            Err(_) => {
+                warn!(
+                    "relay at capacity ({}, peer {peer}); rejecting connection",
+                    opts.max_conns
+                );
+                continue;
+            }
+        };
+        let opts = opts.clone();
         tokio::spawn(async move {
-            if let Err(err) = handle_client(client, peer, &dev).await {
+            if let Err(err) = handle_client(client, peer, &opts).await {
                 debug!("proxy client {peer} ended: {err}");
             }
+            drop(permit);
         });
     }
 }
 
-async fn handle_client(mut client: TcpStream, peer: SocketAddr, dev: &str) -> anyhow::Result<()> {
+async fn handle_client(
+    mut client: TcpStream,
+    peer: SocketAddr,
+    opts: &Arc<RelayOpts>,
+) -> anyhow::Result<()> {
     let first = read_exact_vec(&mut client, 1).await?;
     if first[0] == 0x05 {
-        handle_socks5(client, dev).await
+        handle_socks5(client, opts).await
     } else {
-        handle_http(client, first[0], dev).await
+        handle_http(client, first[0], opts).await
     }
     .with_context(|| format!("client {peer}"))
 }
 
-async fn handle_socks5(mut client: TcpStream, dev: &str) -> anyhow::Result<()> {
+async fn handle_socks5(mut client: TcpStream, opts: &Arc<RelayOpts>) -> anyhow::Result<()> {
     let methods_count = read_exact_vec(&mut client, 1).await?[0] as usize;
-    let _methods = read_exact_vec(&mut client, methods_count).await?;
-    client.write_all(&[0x05, 0x00]).await?;
+    let methods = read_exact_vec(&mut client, methods_count).await?;
+
+    if opts.auth.enabled() {
+        // P1-2: RFC 1929 username/password authentication.
+        if !methods.contains(&0x02) {
+            client.write_all(&[0x05, 0xff]).await?; // no acceptable methods
+            bail!("socks5 client offered no supported auth method");
+        }
+        client.write_all(&[0x05, 0x02]).await?; // select username/password
+        let version = read_exact_vec(&mut client, 1).await?[0];
+        if version != 0x01 {
+            client.write_all(&[0x01, 0x01]).await?;
+            bail!("unsupported socks5 auth subnegotiation version");
+        }
+        let ulen = read_exact_vec(&mut client, 1).await?[0] as usize;
+        let user = read_exact_vec(&mut client, ulen).await?;
+        let plen = read_exact_vec(&mut client, 1).await?[0] as usize;
+        let pass = read_exact_vec(&mut client, plen).await?;
+        if !check_relay_credentials(&user, &pass, opts) {
+            client.write_all(&[0x01, 0x01]).await?;
+            bail!("socks5 authentication failed");
+        }
+        client.write_all(&[0x01, 0x00]).await?; // auth success
+    } else {
+        client.write_all(&[0x05, 0x00]).await?;
+    }
 
     let head = read_exact_vec(&mut client, 4).await?;
     if head[0] != 0x05 || head[1] != 0x01 {
@@ -70,7 +145,7 @@ async fn handle_socks5(mut client: TcpStream, dev: &str) -> anyhow::Result<()> {
     let port_raw = read_exact_vec(&mut client, 2).await?;
     let port = u16::from_be_bytes([port_raw[0], port_raw[1]]);
 
-    let mut upstream = match connect_via_device(&host, port, dev).await {
+    let mut upstream = match connect_via_device(&host, port, opts).await {
         Ok(stream) => stream,
         Err(err) => {
             warn!("SOCKS5 connect {host}:{port} failed: {err}");
@@ -89,7 +164,7 @@ async fn handle_socks5(mut client: TcpStream, dev: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn handle_http(mut client: TcpStream, first: u8, dev: &str) -> anyhow::Result<()> {
+async fn handle_http(mut client: TcpStream, first: u8, opts: &Arc<RelayOpts>) -> anyhow::Result<()> {
     let header = read_http_header(&mut client, first).await?;
     let header_end = header
         .windows(4)
@@ -106,9 +181,21 @@ async fn handle_http(mut client: TcpStream, first: u8, dev: &str) -> anyhow::Res
     let version = parts.next().unwrap_or("HTTP/1.1");
     let headers: Vec<&str> = lines.collect();
 
+    // P1-2: require HTTP Basic Proxy-Authorization when credentials are set.
+    if opts.auth.enabled() && !http_basic_auth_ok(&headers, opts) {
+        client
+            .write_all(
+                b"HTTP/1.1 407 Proxy Authentication Required\r\n\
+                  Proxy-Authenticate: Basic realm=\"vpngate-link\"\r\n\
+                  Content-Length: 0\r\n\r\n",
+            )
+            .await?;
+        bail!("http proxy authentication failed");
+    }
+
     if method.eq_ignore_ascii_case("CONNECT") {
         let (host, port) = split_host_port(target, 443)?;
-        let mut upstream = connect_via_device(&host, port, dev).await?;
+        let mut upstream = connect_via_device(&host, port, opts).await?;
         client
             .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
             .await?;
@@ -120,11 +207,14 @@ async fn handle_http(mut client: TcpStream, first: u8, dev: &str) -> anyhow::Res
     }
 
     let (host, port, path) = parse_http_target(target, &headers)?;
-    let mut upstream = connect_via_device(&host, port, dev).await?;
+    let mut upstream = connect_via_device(&host, port, opts).await?;
     let mut request = format!("{method} {path} {version}\r\n");
     for line in headers {
         let lower = line.to_ascii_lowercase();
-        if !lower.starts_with("proxy-connection:") && !lower.starts_with("connection:") {
+        if !lower.starts_with("proxy-connection:")
+            && !lower.starts_with("connection:")
+            && !lower.starts_with("proxy-authorization:")
+        {
             request.push_str(line);
             request.push_str("\r\n");
         }
@@ -204,17 +294,64 @@ fn split_host_port(value: &str, default_port: u16) -> anyhow::Result<(String, u1
     Ok((value.to_string(), default_port))
 }
 
-async fn connect_via_device(host: &str, port: u16, dev: &str) -> anyhow::Result<TcpStream> {
+/// P1-2: constant-time comparison of SOCKS5 user/pass credentials to avoid
+/// timing oracles on the relay auth path.
+fn check_relay_credentials(user: &[u8], pass: &[u8], opts: &RelayOpts) -> bool {
+    use subtle::ConstantTimeEq;
+    let expected_user = opts.auth.user.as_deref().unwrap_or_default();
+    let expected_pass = opts.auth.pass.as_deref().unwrap_or_default();
+    let user_ok: bool = user.ct_eq(expected_user.as_bytes()).into();
+    let pass_ok: bool = pass.ct_eq(expected_pass.as_bytes()).into();
+    user_ok && pass_ok
+}
+
+/// P1-2: validate an HTTP `Proxy-Authorization: Basic <b64>` header in constant
+/// time against the configured credentials.
+fn http_basic_auth_ok(headers: &[&str], opts: &RelayOpts) -> bool {
+    use subtle::ConstantTimeEq;
+    let expected_user = opts.auth.user.as_deref().unwrap_or_default();
+    let expected_pass = opts.auth.pass.as_deref().unwrap_or_default();
+    let expected_b64 = base64::engine::general_purpose::STANDARD
+        .encode(format!("{}:{expected_pass}", expected_user).as_bytes());
+    for line in headers {
+        if let Some((name, value)) = line.split_once(':')
+            && name.trim().eq_ignore_ascii_case("proxy-authorization")
+        {
+            let value = value.trim();
+            let token = value
+                .strip_prefix("Basic ")
+                .or_else(|| value.strip_prefix("basic "))
+                .map(str::trim);
+            if let Some(token) = token {
+                let ok: bool = token.as_bytes().ct_eq(expected_b64.as_bytes()).into();
+                return ok;
+            }
+        }
+    }
+    false
+}
+
+async fn connect_via_device(host: &str, port: u16, opts: &Arc<RelayOpts>) -> anyhow::Result<TcpStream> {
     let host = host.to_string();
-    let dev = dev.to_string();
-    let std_stream =
-        tokio::task::spawn_blocking(move || connect_blocking(&host, port, &dev)).await??;
+    let dev = opts.tunnel_device.clone();
+    let dns_over_tun = opts.dns_over_tun;
+    let dns_server = opts.dns_server.clone();
+    let std_stream = tokio::task::spawn_blocking(move || {
+        connect_blocking(&host, port, &dev, dns_over_tun, &dns_server)
+    })
+    .await??;
     std_stream.set_nonblocking(true)?;
     Ok(TcpStream::from_std(std_stream)?)
 }
 
-fn connect_blocking(host: &str, port: u16, dev: &str) -> anyhow::Result<StdTcpStream> {
-    let addrs: Vec<SocketAddr> = (host, port).to_socket_addrs()?.collect();
+fn connect_blocking(
+    host: &str,
+    port: u16,
+    dev: &str,
+    dns_over_tun: bool,
+    dns_server: &str,
+) -> anyhow::Result<StdTcpStream> {
+    let addrs = crate::dns::resolve_target(host, port, dev, dns_over_tun, dns_server)?;
     let mut last_err: Option<anyhow::Error> = None;
     for addr in addrs {
         match connect_addr(addr, dev) {
@@ -236,7 +373,7 @@ fn connect_addr(addr: SocketAddr, dev: &str) -> anyhow::Result<StdTcpStream> {
 }
 
 #[cfg(target_os = "linux")]
-fn bind_to_device(socket: &socket2::Socket, dev: &str) -> io::Result<()> {
+pub(crate) fn bind_to_device(socket: &socket2::Socket, dev: &str) -> io::Result<()> {
     use std::{ffi::CString, os::fd::AsRawFd};
 
     if dev.is_empty() {
@@ -264,7 +401,7 @@ fn bind_to_device(socket: &socket2::Socket, dev: &str) -> io::Result<()> {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn bind_to_device(_socket: &socket2::Socket, dev: &str) -> io::Result<()> {
+pub(crate) fn bind_to_device(_socket: &socket2::Socket, dev: &str) -> io::Result<()> {
     if !dev.is_empty() {
         warn!("SO_BINDTODEVICE is Linux-only; outbound device {dev} is ignored on this OS");
     }

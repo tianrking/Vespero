@@ -1,10 +1,10 @@
-use std::{path::Path, sync::Arc};
+use std::{collections::HashMap, path::Path, sync::Arc};
 
-use tokio::sync::{Mutex, RwLock};
+use tokio::sync::{Mutex, RwLock, watch};
 
 use crate::{
     config::Config,
-    model::{GatewaySettings, LogEntry, Node, RuntimeStatus},
+    model::{CachedIpInfo, GatewaySettings, LogEntry, Node, RuntimeStatus},
     openvpn::OpenVpnRuntime,
 };
 
@@ -16,6 +16,16 @@ pub struct AppState {
     pub settings: Arc<RwLock<GatewaySettings>>,
     pub logs: Arc<RwLock<Vec<LogEntry>>>,
     pub openvpn: Arc<Mutex<OpenVpnRuntime>>,
+    /// P0-3: serializes connect/disconnect so two concurrent connects cannot
+    /// fight over the single tun device.
+    pub connect_lock: Arc<Mutex<()>>,
+    /// P0-1: watch channel set `true` when a tunnel is up, `false` the instant
+    /// the OpenVPN child exits. The watchdog subscribes for prompt failover.
+    pub tunnel_health_tx: watch::Sender<bool>,
+    /// P1-1: pool of temporary tun device names used by deep UDP probes.
+    pub tun_pool: Arc<std::sync::Mutex<Vec<String>>>,
+    /// P2-1: in-memory mirror of the on-disk IP geo/ASN cache.
+    pub ip_cache: Arc<RwLock<HashMap<String, CachedIpInfo>>>,
 }
 
 impl AppState {
@@ -23,17 +33,22 @@ impl AppState {
         let relay_addr = cfg.relay_addr.to_string();
         let control_addr = cfg.control_addr.to_string();
         let auth_enabled = cfg.api_token.is_some();
+        let mut runtime = RuntimeStatus::new(relay_addr, control_addr, auth_enabled);
+        runtime.relay_auth_enabled = cfg.relay_user.is_some() && cfg.relay_pass.is_some();
+        let tun_pool = Arc::new(std::sync::Mutex::new(
+            (0..6).map(|i| format!("vglp{i}")).collect::<Vec<_>>(),
+        ));
         Self {
             cfg: Arc::new(cfg),
             nodes: Arc::new(RwLock::new(Vec::new())),
-            runtime: Arc::new(RwLock::new(RuntimeStatus::new(
-                relay_addr,
-                control_addr,
-                auth_enabled,
-            ))),
+            runtime: Arc::new(RwLock::new(runtime)),
             settings: Arc::new(RwLock::new(GatewaySettings::default())),
             logs: Arc::new(RwLock::new(Vec::new())),
             openvpn: Arc::new(Mutex::new(OpenVpnRuntime::default())),
+            connect_lock: Arc::new(Mutex::new(())),
+            tunnel_health_tx: watch::channel(false).0,
+            tun_pool,
+            ip_cache: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 }
@@ -123,7 +138,7 @@ async fn write_json_atomic<T: serde::Serialize + ?Sized>(
     Ok(())
 }
 
-fn unix_now() -> i64 {
+pub fn unix_now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)

@@ -10,7 +10,7 @@ use tracing::{info, warn};
 
 use crate::{
     model::{Node, NodeStatus},
-    store::{AppState, save_nodes, save_runtime},
+    store::{AppState, save_nodes, save_runtime, unix_now},
 };
 
 #[derive(Default)]
@@ -20,6 +20,10 @@ pub struct OpenVpnRuntime {
 }
 
 pub async fn connect_node(state: &AppState, node_id: &str) -> anyhow::Result<String> {
+    // P0-3: serialize connect/disconnect so two concurrent connects can never
+    // spawn two OpenVPN processes fighting over the single tun device.
+    let _connect_guard = state.connect_lock.lock().await;
+
     state
         .log("INFO", "openvpn", format!("connecting {node_id}"))
         .await;
@@ -30,7 +34,7 @@ pub async fn connect_node(state: &AppState, node_id: &str) -> anyhow::Result<Str
         save_runtime(&state.cfg, &runtime).await.ok();
     }
 
-    stop_openvpn(state).await.ok();
+    stop_openvpn_locked(state).await.ok();
 
     let node = {
         let nodes = state.nodes.read().await;
@@ -84,13 +88,22 @@ pub async fn connect_node(state: &AppState, node_id: &str) -> anyhow::Result<Str
 
     match ready {
         Ok(Ok(())) => {
+            let health_tx = state.tunnel_health_tx.clone();
+            let exit_state = state.clone();
             tokio::spawn(async move {
                 while let Ok(Some(line)) = lines.next_line().await {
                     info!(target: "openvpn", "{line}");
                 }
+                // OpenVPN exited on its own → the tunnel is down. Notify the
+                // watchdog so it can fail over to a healthy node.
+                let _ = health_tx.send(false);
+                exit_state
+                    .log("WARNING", "openvpn", "tunnel process exited")
+                    .await;
             });
 
             setup_policy_routing(&state.cfg.tunnel_device).await.ok();
+            let _ = state.tunnel_health_tx.send(true);
 
             {
                 let mut guard = state.openvpn.lock().await;
@@ -138,7 +151,18 @@ pub async fn connect_node(state: &AppState, node_id: &str) -> anyhow::Result<Str
     }
 }
 
+/// Stop the active OpenVPN session. Acquires the connect lock so it cannot
+/// race with an in-flight connect. External callers (disconnect handler,
+/// watchdog) should use this.
 pub async fn stop_openvpn(state: &AppState) -> anyhow::Result<()> {
+    let _connect_guard = state.connect_lock.lock().await;
+    stop_openvpn_locked(state).await
+}
+
+/// Stop the active OpenVPN session assuming the caller already holds the
+/// connect lock (used by `connect_node` before starting a fresh session).
+async fn stop_openvpn_locked(state: &AppState) -> anyhow::Result<()> {
+    let _ = state.tunnel_health_tx.send(false);
     cleanup_policy_routing().await.ok();
     let mut guard = state.openvpn.lock().await;
     if let Some(child) = guard.child.as_mut() {
@@ -208,11 +232,15 @@ async fn spawn_openvpn(state: &AppState, config_file: &PathBuf) -> anyhow::Resul
 async fn mark_failed(state: &AppState, node: &Node, message: String) {
     warn!("{message}");
     state.log("ERROR", "openvpn", message.clone()).await;
+    let blacklist_until = unix_now() + state.cfg.blacklist_ttl.as_secs() as i64;
     {
         let mut nodes = state.nodes.write().await;
         if let Some(item) = nodes.iter_mut().find(|n| n.id == node.id) {
             item.status = NodeStatus::Failed;
             item.last_error = Some(message.clone());
+            // P1-4: temporarily skip this node so the selector / watchdog
+            // fail over to a different exit instead of hammering the dead one.
+            item.blacklisted_until = Some(blacklist_until);
         }
         save_nodes(&state.cfg, &nodes).await.ok();
     }

@@ -1,10 +1,15 @@
 mod catalog;
 mod config;
+mod dns;
+mod enrich;
 mod model;
 mod openvpn;
+mod probe;
 mod proxy;
+mod selection;
 mod server;
 mod store;
+mod watchdog;
 
 use tokio::net::TcpListener;
 use tracing::{error, info};
@@ -48,9 +53,18 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let relay_addr = cfg.relay_addr;
-    let tunnel_device = cfg.tunnel_device.clone();
+    let relay_opts = proxy::RelayOpts {
+        tunnel_device: cfg.tunnel_device.clone(),
+        auth: proxy::RelayAuth {
+            user: cfg.relay_user.clone(),
+            pass: cfg.relay_pass.clone(),
+        },
+        max_conns: cfg.relay_max_connections,
+        dns_over_tun: cfg.dns_over_tun,
+        dns_server: cfg.dns_server.clone(),
+    };
     tokio::spawn(async move {
-        if let Err(err) = proxy::serve_relay(relay_addr, tunnel_device).await {
+        if let Err(err) = proxy::serve_relay(relay_addr, relay_opts).await {
             error!("relay failed: {err:?}");
         }
     });
@@ -63,6 +77,11 @@ async fn main() -> anyhow::Result<()> {
             }
             tokio::time::sleep(refresh_state.cfg.refresh_interval).await;
         }
+    });
+
+    let watchdog_state = state.clone();
+    tokio::spawn(async move {
+        watchdog::run_watchdog(watchdog_state).await;
     });
 
     let listener = TcpListener::bind(cfg.control_addr).await?;

@@ -18,11 +18,16 @@ pub async fn fetch_nodes(cfg: &Config) -> anyhow::Result<Vec<Node>> {
 }
 
 async fn fetch_catalog_text(cfg: &Config) -> anyhow::Result<String> {
-    let client = reqwest::Client::builder()
+    let mut builder = reqwest::Client::builder()
         .http1_only()
         .user_agent("Mozilla/5.0 (compatible; VPNGate Link)")
-        .timeout(std::time::Duration::from_secs(15))
-        .build()?;
+        .timeout(std::time::Duration::from_secs(15));
+    // P1-3: route the catalog fetch through an upstream proxy when configured,
+    // for VPS hosts where vpngate.net is blocked or polluted.
+    if let Some(proxy_url) = &cfg.upstream_proxy {
+        builder = builder.proxy(reqwest::Proxy::all(proxy_url)?);
+    }
+    let client = builder.build()?;
     let reqwest_result = match client
         .get(&cfg.catalog_url)
         .header(USER_AGENT, "Mozilla/5.0 (compatible; VPNGate Link)")
@@ -48,14 +53,19 @@ async fn fetch_catalog_text(cfg: &Config) -> anyhow::Result<String> {
 }
 
 async fn fetch_catalog_text_with_curl(cfg: &Config) -> anyhow::Result<String> {
-    let output = Command::new("curl")
-        .arg("-fsSL")
+    let mut cmd = Command::new("curl");
+    cmd.arg("-fsSL")
         .arg("--http1.1")
         .arg("--max-time")
         .arg("25")
         .arg("-A")
-        .arg("Mozilla/5.0 (compatible; VPNGate Link)")
-        .arg(&cfg.catalog_url)
+        .arg("Mozilla/5.0 (compatible; VPNGate Link)");
+    // P1-3: keep the curl fallback consistent with the reqwest path.
+    if let Some(proxy_url) = &cfg.upstream_proxy {
+        cmd.arg("--proxy").arg(proxy_url);
+    }
+    cmd.arg(&cfg.catalog_url);
+    let output = cmd
         .output()
         .await
         .context("failed to run curl fallback for catalog fetch")?;
@@ -156,6 +166,13 @@ fn row_to_node(headers: &StringRecord, rec: &StringRecord) -> anyhow::Result<Opt
         latency_ms: None,
         status: NodeStatus::New,
         last_error: None,
+        blacklisted_until: None,
+        owner: String::new(),
+        asn: String::new(),
+        as_name: String::new(),
+        location: String::new(),
+        ip_type: String::new(),
+        quality: String::new(),
     }))
 }
 
