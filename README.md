@@ -9,7 +9,7 @@
   <img alt="Rust" src="https://img.shields.io/badge/Rust-2024-f74c00?style=flat-square&logo=rust&logoColor=white">
   <img alt="React" src="https://img.shields.io/badge/React-19-149eca?style=flat-square&logo=react&logoColor=white">
   <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-5-3178c6?style=flat-square&logo=typescript&logoColor=white">
-  <img alt="Vite" src="https://img.shields.io/badge/Vite-7-646cff?style=flat-square&logo=vite&logoColor=white">
+  <img alt="Vite" src="https://img.shields.io/badge/Vite-8-646cff?style=flat-square&logo=vite&logoColor=white">
   <img alt="OpenVPN" src="https://img.shields.io/badge/OpenVPN-link-ea7e20?style=flat-square&logo=openvpn&logoColor=white">
   <img alt="Ubuntu Server" src="https://img.shields.io/badge/Ubuntu_Server-production-e95420?style=flat-square&logo=ubuntu&logoColor=white">
   <img alt="Other platforms" src="https://img.shields.io/badge/Other_platforms-experimental-6b7280?style=flat-square">
