@@ -7,6 +7,23 @@ use crate::{
     store::{AppState, unix_now},
 };
 
+/// Effective latency used to rank candidates: the probe's measured round-trip
+/// when we have one (ground truth), otherwise the catalog-reported ping as a
+/// fallback for nodes that have not been probed yet. Failed nodes never reach
+/// the ranking — they are filtered out earlier — so a `None` latency simply
+/// means "not yet probed".
+fn effective_latency(n: &Node) -> i64 {
+    n.latency_ms.map(|ms| ms as i64).unwrap_or(n.ping)
+}
+
+/// Sort key picking the best candidate: nodes with a positive latency first,
+/// then ascending latency (lower = faster), then descending score (higher =
+/// more popular). `min_by_key` selects the minimum, i.e. the best node.
+fn rank_key(n: &Node) -> (bool, i64, i64) {
+    let lat = effective_latency(n);
+    (lat <= 0, lat, -n.score)
+}
+
 /// Pick the best node id according to the current settings, or `None` if no
 /// candidate matches. Filters out failed and temporarily blacklisted nodes.
 pub async fn select_node(state: &AppState) -> Option<String> {
@@ -54,7 +71,7 @@ pub async fn select_node(state: &AppState) -> Option<String> {
 
     candidates
         .into_iter()
-        .min_by_key(|n| (n.ping <= 0, n.ping, -n.score))
+        .min_by_key(|&n| rank_key(n))
         .map(|n| n.id.clone())
 }
 
@@ -147,5 +164,61 @@ mod tests {
         assert_eq!(n.blacklisted_until, None);
         assert!(n.owner.is_empty());
         assert!(n.ip_type.is_empty());
+    }
+
+    #[test]
+    fn effective_latency_prefers_measured_over_catalog() {
+        // A measured round-trip overrides the (possibly stale) catalog ping.
+        let mut probed = node("a", NodeStatus::Available, 200, 100);
+        probed.latency_ms = Some(50);
+        assert_eq!(effective_latency(&probed), 50);
+
+        // Without a measurement we fall back to the catalog ping.
+        let unprobed = node("b", NodeStatus::Available, 200, 100);
+        assert_eq!(effective_latency(&unprobed), 200);
+
+        // Missing both leaves 0, which the ranker then deprioritizes.
+        let unknown = node("c", NodeStatus::Available, 0, 100);
+        assert_eq!(effective_latency(&unknown), 0);
+    }
+
+    #[test]
+    fn rank_key_uses_measured_latency_to_order_candidates() {
+        // slow: great catalog ping (10) but a bad real measurement (500).
+        let mut slow = node("slow", NodeStatus::Available, 10, 100);
+        slow.latency_ms = Some(500);
+        // fast: mediocre catalog ping (300) but a good real measurement (40).
+        let mut fast = node("fast", NodeStatus::Available, 300, 100);
+        fast.latency_ms = Some(40);
+
+        // Ranked by the measurement, fast beats slow despite a worse catalog ping.
+        assert!(rank_key(&fast) < rank_key(&slow));
+    }
+
+    #[test]
+    fn rank_key_falls_back_to_catalog_ping_for_unprobed_nodes() {
+        // Neither node has been probed, so the catalog ping must decide.
+        let a = node("a", NodeStatus::Available, 20, 100);
+        let b = node("b", NodeStatus::Available, 80, 100);
+        assert!(rank_key(&a) < rank_key(&b));
+    }
+
+    #[test]
+    fn rank_key_pushes_unknown_latency_behind_known() {
+        // A node with no latency at all ranks behind a slower-but-known node,
+        // even when its score is vastly higher.
+        let unknown = node("u", NodeStatus::Available, 0, 999);
+        let known = node("k", NodeStatus::Available, 500, 1);
+        assert!(rank_key(&known) < rank_key(&unknown));
+    }
+
+    #[test]
+    fn rank_key_breaks_latency_ties_by_score() {
+        // Equal latency: the higher-score node wins (smaller key, -score).
+        let mut lo = node("lo", NodeStatus::Available, 100, 50);
+        lo.latency_ms = Some(100);
+        let mut hi = node("hi", NodeStatus::Available, 100, 200);
+        hi.latency_ms = Some(100);
+        assert!(rank_key(&hi) < rank_key(&lo));
     }
 }
