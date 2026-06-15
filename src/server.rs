@@ -279,31 +279,37 @@ pub async fn do_refresh(state: &AppState) -> anyhow::Result<usize> {
     let active_id = state.runtime.read().await.active_node_id.clone();
     let count = fresh_nodes.len();
     {
-        let mut guard = state.nodes.write().await;
-        // P0-2: preserve runtime-derived state across refreshes instead of
-        // discarding it. Status is recomputed (active/favorite), but measured
-        // latency, blacklist TTL, and enriched IP info are carried over from
-        // the prior node with the same id.
-        let prior: HashMap<String, &Node> = guard.iter().map(|n| (n.id.clone(), n)).collect();
-        for node in fresh_nodes.iter_mut() {
-            if Some(&node.id) == active_id.as_ref() {
-                node.status = NodeStatus::Active;
-            } else if settings.favorite_node_ids.contains(&node.id) {
-                node.status = NodeStatus::Available;
+        // Snapshot under the write lock, then persist after release so readers
+        // (HTTP API, select_node, watchdog) are not blocked while the full node
+        // list is serialized and atomically rewritten. See probe::probe_node.
+        let snapshot = {
+            let mut guard = state.nodes.write().await;
+            // P0-2: preserve runtime-derived state across refreshes instead of
+            // discarding it. Status is recomputed (active/favorite), but measured
+            // latency, blacklist TTL, and enriched IP info are carried over from
+            // the prior node with the same id.
+            let prior: HashMap<String, &Node> = guard.iter().map(|n| (n.id.clone(), n)).collect();
+            for node in fresh_nodes.iter_mut() {
+                if Some(&node.id) == active_id.as_ref() {
+                    node.status = NodeStatus::Active;
+                } else if settings.favorite_node_ids.contains(&node.id) {
+                    node.status = NodeStatus::Available;
+                }
+                if let Some(old) = prior.get(&node.id) {
+                    node.latency_ms = old.latency_ms;
+                    node.blacklisted_until = old.blacklisted_until;
+                    node.owner = old.owner.clone();
+                    node.asn = old.asn.clone();
+                    node.as_name = old.as_name.clone();
+                    node.location = old.location.clone();
+                    node.ip_type = old.ip_type.clone();
+                    node.quality = old.quality.clone();
+                }
             }
-            if let Some(old) = prior.get(&node.id) {
-                node.latency_ms = old.latency_ms;
-                node.blacklisted_until = old.blacklisted_until;
-                node.owner = old.owner.clone();
-                node.asn = old.asn.clone();
-                node.as_name = old.as_name.clone();
-                node.location = old.location.clone();
-                node.ip_type = old.ip_type.clone();
-                node.quality = old.quality.clone();
-            }
-        }
-        *guard = fresh_nodes;
-        save_nodes(&state.cfg, &guard).await?;
+            *guard = fresh_nodes;
+            guard.clone()
+        };
+        save_nodes(&state.cfg, &snapshot).await?;
     }
     {
         let mut runtime = state.runtime.write().await;

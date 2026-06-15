@@ -102,13 +102,18 @@ fn failover(state: &AppState, attempt: u32) -> Pin<Box<dyn Future<Output = ()> +
         // Blacklist the node that just died so the selector skips it.
         if let Some(id) = state.runtime.read().await.active_node_id.clone() {
             let until = unix_now() + state.cfg.blacklist_ttl.as_secs() as i64;
-            let mut nodes = state.nodes.write().await;
-            if let Some(n) = nodes.iter_mut().find(|n| n.id == id) {
-                n.blacklisted_until = Some(until);
-                n.status = NodeStatus::Failed;
-                n.last_error = Some("watchdog: tunnel down".to_string());
-            }
-            let _ = save_nodes(&state.cfg, &nodes).await;
+            // Persist after releasing the write lock so readers are not blocked
+            // on the disk write. See probe::probe_node for rationale.
+            let snapshot = {
+                let mut nodes = state.nodes.write().await;
+                if let Some(n) = nodes.iter_mut().find(|n| n.id == id) {
+                    n.blacklisted_until = Some(until);
+                    n.status = NodeStatus::Failed;
+                    n.last_error = Some("watchdog: tunnel down".to_string());
+                }
+                nodes.clone()
+            };
+            let _ = save_nodes(&state.cfg, &snapshot).await;
         }
 
         match selection::select_node(state).await {
