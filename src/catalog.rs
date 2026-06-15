@@ -178,31 +178,50 @@ fn row_to_node(headers: &StringRecord, rec: &StringRecord) -> anyhow::Result<Opt
 
 pub fn parse_remote(config: &str, fallback_host: &str) -> (String, u16, String) {
     let mut host = fallback_host.to_string();
-    let mut port = 0;
-    let mut proto = "unknown".to_string();
+    let mut port: u16 = 0;
+    // Proto is resolved with OpenVPN's precedence: a per-endpoint inline proto
+    // on the chosen `remote` beats the global `proto` directive.
+    let mut global_proto: Option<String> = None;
+    let mut remote_proto: Option<String> = None;
+    // OpenVPN walks multiple `remote` lines in order for failover; the first is
+    // the primary endpoint, so we capture it and ignore the rest. Previously
+    // the loop overwrote on every `remote`, silently picking the last.
+    let mut remote_seen = false;
 
     for raw in config.lines() {
         let line = raw.trim();
         if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
             continue;
         }
-        let parts: Vec<&str> = line.split_whitespace().collect();
-        if parts.is_empty() {
+        let mut parts = line.split_whitespace();
+        let Some(keyword) = parts.next() else {
             continue;
-        }
-        match parts[0].to_ascii_lowercase().as_str() {
-            "proto" if parts.len() >= 2 => proto = parts[1].to_ascii_lowercase(),
-            "remote" if parts.len() >= 3 => {
-                host = parts[1].to_string();
-                port = parts[2].parse().unwrap_or(0);
-                if parts.len() >= 4 {
-                    proto = parts[3].to_ascii_lowercase();
+        };
+        match keyword.to_ascii_lowercase().as_str() {
+            "proto" => {
+                if let Some(p) = parts.next() {
+                    global_proto = Some(p.to_ascii_lowercase());
+                }
+            }
+            "remote" if !remote_seen => {
+                remote_seen = true;
+                if let Some(h) = parts.next() {
+                    host = h.to_string();
+                }
+                // OpenVPN defaults the remote port to 1194 when omitted; the
+                // old `parts.len() >= 3` guard dropped such endpoints entirely.
+                port = parts.next().and_then(|v| v.parse::<u16>().ok()).unwrap_or(1194);
+                if let Some(p) = parts.next() {
+                    remote_proto = Some(p.to_ascii_lowercase());
                 }
             }
             _ => {}
         }
     }
 
+    let proto = remote_proto
+        .or(global_proto)
+        .unwrap_or_else(|| "unknown".to_string());
     (host, port, proto)
 }
 
@@ -245,6 +264,67 @@ mod tests {
         let (host, port, proto) = parse_remote(cfg, "");
         assert_eq!(host, "203.0.113.10");
         assert_eq!(port, 443);
+        assert_eq!(proto, "tcp");
+    }
+
+    #[test]
+    fn parse_remote_picks_first_of_multiple_remotes() {
+        // OpenVPN failover lists are tried in order; the first is primary.
+        let cfg = "client\nremote a.example.com 443\nremote b.example.com 1194\n";
+        let (host, port, _) = parse_remote(cfg, "");
+        assert_eq!(host, "a.example.com");
+        assert_eq!(port, 443);
+    }
+
+    #[test]
+    fn parse_remote_defaults_missing_port_to_1194() {
+        // A `remote host` with no port is valid OpenVPN and defaults to 1194;
+        // it must not be dropped (which would set port 0 and discard the node).
+        let cfg = "client\nremote 203.0.113.10\n";
+        let (host, port, _) = parse_remote(cfg, "");
+        assert_eq!(host, "203.0.113.10");
+        assert_eq!(port, 1194);
+    }
+
+    #[test]
+    fn parse_remote_inline_proto_beats_directive() {
+        // A per-endpoint proto on the remote line overrides the global directive.
+        let cfg = "client\nproto udp\nremote 203.0.113.10 443 tcp\n";
+        let (_, _, proto) = parse_remote(cfg, "");
+        assert_eq!(proto, "tcp");
+    }
+
+    #[test]
+    fn parse_remote_inline_proto_wins_regardless_of_order() {
+        // Even when the directive appears after the remote, the endpoint's own
+        // proto spec must win (previously the later directive overwrote it).
+        let cfg = "client\nremote 203.0.113.10 443 tcp\nproto udp\n";
+        let (_, _, proto) = parse_remote(cfg, "");
+        assert_eq!(proto, "tcp");
+    }
+
+    #[test]
+    fn parse_remote_uses_proto_directive_when_no_inline() {
+        let cfg = "client\nproto udp\nremote 203.0.113.10 1194\n";
+        let (_, _, proto) = parse_remote(cfg, "");
+        assert_eq!(proto, "udp");
+    }
+
+    #[test]
+    fn parse_remote_unknown_proto_when_unspecified() {
+        let cfg = "client\nremote 203.0.113.10 443\n";
+        let (_, _, proto) = parse_remote(cfg, "");
+        assert_eq!(proto, "unknown");
+    }
+
+    #[test]
+    fn parse_remote_falls_back_to_host_arg_when_no_remote() {
+        // No `remote` line at all: keep the supplied fallback host, port stays 0
+        // so the caller can drop the entry as before.
+        let cfg = "client\nproto tcp\n";
+        let (host, port, proto) = parse_remote(cfg, "198.51.100.7");
+        assert_eq!(host, "198.51.100.7");
+        assert_eq!(port, 0);
         assert_eq!(proto, "tcp");
     }
 
