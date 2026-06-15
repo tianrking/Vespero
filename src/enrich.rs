@@ -75,32 +75,41 @@ pub async fn enrich_nodes(state: &AppState) {
 
 /// Copy cached fields onto nodes whose IP is known, persisting once if changed.
 async fn apply_cache(state: &AppState, cache: &HashMap<String, CachedIpInfo>) {
-    let mut nodes = state.nodes.write().await;
-    let mut changed = false;
-    for n in nodes.iter_mut() {
-        let ip = if !n.ip.is_empty() {
-            &n.ip
-        } else {
-            &n.remote_host
-        };
-        let Some(info) = cache.get(ip) else {
-            continue;
-        };
-        if n.owner != info.owner
-            || n.asn != info.asn
-            || n.location != info.location
-            || n.ip_type != info.ip_type
-        {
-            n.owner = info.owner.clone();
-            n.asn = info.asn.clone();
-            n.as_name = info.as_name.clone();
-            n.location = info.location.clone();
-            n.ip_type = info.ip_type.clone();
-            n.quality = info.quality.clone();
-            changed = true;
+    // Snapshot under the write lock and persist after releasing it, so readers
+    // are not blocked on the disk write. See `probe::probe_node` for rationale.
+    let snapshot = {
+        let mut nodes = state.nodes.write().await;
+        let mut changed = false;
+        for n in nodes.iter_mut() {
+            let ip = if !n.ip.is_empty() {
+                &n.ip
+            } else {
+                &n.remote_host
+            };
+            let Some(info) = cache.get(ip) else {
+                continue;
+            };
+            if n.owner != info.owner
+                || n.asn != info.asn
+                || n.location != info.location
+                || n.ip_type != info.ip_type
+            {
+                n.owner = info.owner.clone();
+                n.asn = info.asn.clone();
+                n.as_name = info.as_name.clone();
+                n.location = info.location.clone();
+                n.ip_type = info.ip_type.clone();
+                n.quality = info.quality.clone();
+                changed = true;
+            }
         }
-    }
-    if changed {
+        if changed {
+            Some(nodes.clone())
+        } else {
+            None
+        }
+    };
+    if let Some(nodes) = snapshot {
         let _ = save_nodes(&state.cfg, &nodes).await;
     }
 }
