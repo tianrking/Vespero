@@ -1,59 +1,104 @@
 <div align="center">
-  <img src="assets/vespero-mark.svg" width="116" alt="Véspero logo">
+  <img src="assets/vespero-mark.svg" width="104" alt="Véspero mark">
   <h1>Véspero</h1>
-  <p><em>Una luz. Todos los rumbos.</em><br>One light. Every direction.</p>
-  <p><strong>A self-hosted, pluggable egress controller behind one stable proxy endpoint.</strong></p>
-  <p><a href="README.zh-CN.md">简体中文</a></p>
+  <p><em>Una luz. Todos los rumbos.</em><br><sub>One light. Every direction.</sub></p>
+  <p><strong>A self-hosted, pluggable egress controller behind one quiet, stable proxy endpoint.</strong></p>
+  <p>
+    <img alt="Rust 2024" src="https://img.shields.io/badge/Rust-2024-CE412B?style=flat-square&logo=rust&logoColor=white">
+    <img alt="Tokio" src="https://img.shields.io/badge/Tokio-async-3A6EA5?style=flat-square&logo=rust&logoColor=white">
+    <img alt="Axum" src="https://img.shields.io/badge/Axum-0.8-6F5BD3?style=flat-square&logo=rust&logoColor=white">
+    <img alt="React 19" src="https://img.shields.io/badge/React-19-087EA4?style=flat-square&logo=react&logoColor=white">
+    <img alt="TypeScript 5" src="https://img.shields.io/badge/TypeScript-5-3178C6?style=flat-square&logo=typescript&logoColor=white">
+    <img alt="OpenAPI 3.1" src="https://img.shields.io/badge/OpenAPI-3.1-6BA539?style=flat-square&logo=openapiinitiative&logoColor=white">
+    <img alt="Linux" src="https://img.shields.io/badge/Linux-first-FCC624?style=flat-square&logo=linux&logoColor=111111">
+    <img alt="Windows" src="https://img.shields.io/badge/Windows-supported-0078D4?style=flat-square&logo=windows11&logoColor=white">
+    <a href="https://github.com/tianrking/Vespero/actions/workflows/deb.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/tianrking/Vespero/deb.yml?branch=main&style=flat-square&label=CI&labelColor=082831"></a>
+  </p>
+  <p>
+    <strong>English</strong> ·
+    <a href="README.es.md">Español</a> ·
+    <a href="README.zh-CN.md">简体中文</a>
+  </p>
 </div>
 
-> The connection stays. The horizon changes.
+> The connection remains. Only the horizon moves.
 
-Véspero gives sing-box, Mihomo, Hysteria2, mieru, browsers, and agents one local HTTP/SOCKS5 address. From its web console or API, you decide where **new connections** leave: the host network, a VPNGate tunnel, or a country-constrained Tor circuit.
+Véspero sits between the proxy you already trust and the network beyond it. Your client keeps one HTTP/SOCKS5 address; the web console or API decides where **new TCP connections** leave—through the host, a VPNGate tunnel, or a country-constrained Tor circuit.
 
-It is an egress control plane—not an anonymity claim, not another client protocol, and not a full Tor implementation.
+It is an egress control plane, not another client protocol. It does not claim anonymity, and it does not reimplement Tor or OpenVPN.
 
-## The shape of it
+<p align="center">
+  <img src="assets/screenshots/control-deck.png" alt="Véspero control deck showing Tor selected as the active egress" width="100%">
+  <br><sub>One relay. Three kinds of horizon. The active provider and observed exit IP remain visible.</sub>
+</p>
 
-```text
-unchanged client
-      │
-      ▼
-sing-box / Mihomo / Hysteria2 / browser / agent
-      │  HTTP or SOCKS5
-      ▼
-127.0.0.1:19080  ── Véspero relay ──┬── Direct
-                                    ├── VPNGate · OpenVPN tunnel
-                                    └── Tor · local SOCKS client
-                                             ▲
-                              web console / API selects the route
-```
+## One address, many horizons
 
-The relay address never changes. A route switch applies to new TCP connections; established connections are allowed to finish on the route they started with.
+| What stays still | What can move |
+| --- | --- |
+| Client configuration | Exit provider |
+| `127.0.0.1:19080` relay | Direct, VPNGate, or Tor |
+| HTTP/SOCKS5 contract | Country, node, and routing policy |
+| Established connections | New connections only |
+| Automation surface | The route behind it |
 
-## Providers today
-
-| Provider | Type shown in UI | Selection | Implementation |
-| --- | --- | --- | --- |
-| Direct | `LOCAL` | one click | Host network, no extra upstream |
-| VPNGate | `COMMUNITY` | node, country, favorites, automatic policy | Managed OpenVPN process + interface-bound relay sockets |
-| Tor | `NETWORK · TCP` | automatic or ISO country code | One managed local Tor client + SOCKS5 chaining |
-
-Providers converge on a small internal route model: `Direct`, `Interface`, or `SOCKS5 upstream`. That boundary is where future providers belong; the public relay and client configurations do not need to change.
+A switch is deliberately calm: existing connections finish on the socket they already own; connections accepted after the switch use the new route. If a selected provider cannot become ready, Véspero fails closed instead of silently leaking new traffic through Direct.
 
 ## What is already real
 
-- A fixed HTTP and SOCKS5 TCP relay, with optional authentication and a connection limit.
-- Runtime switching among Direct, VPNGate, and Tor.
-- A web control plane with explicit provider identities, active-route state, country selection, health checks, and event logs.
-- A provider API suitable for scripts and agents.
-- VPNGate catalog refresh, TCP/deep probes, favorites, country/IP-type policy, blacklist TTL, watchdog failover, and tunnel-bound DNS.
-- Linux packages, systemd service files, Windows packaging, and legacy `VGL_*` configuration compatibility.
+- One stable HTTP and SOCKS5 TCP relay with optional user/password authentication and a connection limit.
+- Runtime switching between Direct, VPNGate, and a managed client-only Tor process.
+- A polished web console for provider identity, country selection, exit-IP checks, route health, filters, policy, and event history.
+- A typed OpenAPI 3.1 control surface with embedded Swagger UI for people, scripts, and agents.
+- VPNGate catalog refresh, parallel probes, favorites, country/IP-type policy, blacklist TTL, watchdog failover, and tunnel-bound DNS.
+- Debian packages, systemd integration, Windows bundles, and compatibility with existing `VGL_*` deployments.
 
-## Quick start from source
+## The route in one glance
 
-Linux is the complete target because VPNGate isolation uses `SO_BINDTODEVICE` and policy routing. Direct and Tor also work on Windows.
+```mermaid
+flowchart LR
+    Client["Unchanged client"] --> Front["sing-box · Mihomo · Hysteria 2<br/>browser · agent"]
+    Front -->|"HTTP / SOCKS5"| Relay["Véspero relay<br/>127.0.0.1:19080"]
 
-Prerequisites: Rust, Node.js 22+, OpenVPN, and Tor.
+    Console["Web console"] --> Control["Egress controller"]
+    API["OpenAPI 3.1"] --> Control
+    Control -. "atomic route selection" .-> Relay
+
+    Relay --> Choice{"Route for a<br/>new connection"}
+    Choice --> Direct["Direct<br/>host network"]
+    Choice --> VPN["VPNGate<br/>bound OpenVPN interface"]
+    Choice --> Tor["Tor<br/>local SOCKS upstream"]
+
+    classDef core fill:#082f36,stroke:#45d5c1,color:#f6fffd,stroke-width:2px;
+    classDef control fill:#e9faf6,stroke:#159b8c,color:#082f36;
+    classDef provider fill:#fffaf0,stroke:#ff8e72,color:#34251e;
+    class Relay core;
+    class Console,API,Control control;
+    class Direct,VPN,Tor provider;
+```
+
+The data path and control path stay separate. Front ends such as Hysteria 2, sing-box, or Mihomo remain responsible for client-facing transport; Véspero owns the egress choice behind their local upstream.
+
+## Providers
+
+| Provider | Identity in the UI | How it is selected | Runtime path |
+| --- | --- | --- | --- |
+| Direct | `LOCAL` | One click | Host network |
+| VPNGate | `COMMUNITY` | Node, country, favorites, or automatic policy | Managed OpenVPN process and interface-bound sockets |
+| Tor | `NETWORK · TCP` | Automatic or ISO country code | Managed client-only Tor process and SOCKS5 chaining |
+
+All providers converge on a small internal model—`Direct`, `Interface`, or `SOCKS5 upstream`. That is the extension seam for the next provider; clients and the stable relay do not have to learn anything new.
+
+<p align="center">
+  <img src="assets/screenshots/route-catalog.png" alt="VPNGate route catalog with filters, routing policy, and event log" width="100%">
+  <br><sub>Live route inventory, visible provider provenance, deliberate policy, and a history of every transition.</sub>
+</p>
+
+## Quick start
+
+Linux is the complete target because isolated VPNGate routing depends on `SO_BINDTODEVICE` and policy routing. Direct and Tor also work on Windows.
+
+Build prerequisites: Rust, Node.js 22+, OpenVPN, and Tor.
 
 ```bash
 git clone https://github.com/tianrking/Vespero.git
@@ -61,26 +106,47 @@ cd Vespero
 sudo bash scripts/install.sh
 ```
 
-Then keep the control plane private and open it through SSH:
+The installer builds the console and controller, installs `vespero.service`, and generates a control password in the root-only `/etc/default/vespero` file.
+
+Keep the control plane local and open it through SSH:
 
 ```bash
 ssh -L 18081:127.0.0.1:18081 root@YOUR_VPS
 ```
 
-- Console: `http://127.0.0.1:18081`
-- Interactive API docs: `http://127.0.0.1:18081/docs`
-- OpenAPI document: `http://127.0.0.1:18081/openapi.json`
-- Stable relay: `socks5://127.0.0.1:19080` or `http://127.0.0.1:19080`
-- Config: `/etc/default/vespero`
-- Service: `vespero.service`
+| Surface | Default |
+| --- | --- |
+| Web console | `http://127.0.0.1:18081` |
+| Swagger UI | `http://127.0.0.1:18081/docs` |
+| OpenAPI document | `http://127.0.0.1:18081/openapi.json` |
+| Stable relay | `socks5://127.0.0.1:19080` or `http://127.0.0.1:19080` |
+| Service | `vespero.service` |
+| Configuration | `/etc/default/vespero` |
 
-The installer stores the generated control password in the root-only configuration file as `VESPERO_TOKEN`. Read it when needed with `sudo sed -n 's/^VESPERO_TOKEN=//p' /etc/default/vespero`. Never expose an unauthenticated relay directly to the Internet.
+Never expose an unauthenticated relay to the Internet. For a public control surface, keep Véspero on loopback and terminate HTTPS with the reverse proxy you already operate.
 
-The control plane listens on `127.0.0.1` by default. Set `VESPERO_CONTROL=0.0.0.0:18081` when direct remote access is intended, or keep the local default and place Caddy/Nginx in front for HTTPS.
+## Put Véspero behind your ingress
 
-## Put it behind sing-box or Mihomo
+Your users keep connecting to the transport they already have. Only its server-side upstream points to Véspero.
 
-sing-box outbound:
+<details>
+<summary><strong>Hysteria 2 server</strong></summary>
+
+```yaml
+outbounds:
+  - name: vespero
+    type: socks5
+    socks5:
+      addr: 127.0.0.1:19080
+
+# Véspero's relay is TCP-only today. Hysteria still uses QUIC/UDP as transport.
+disableUDP: true
+```
+
+</details>
+
+<details>
+<summary><strong>sing-box outbound</strong></summary>
 
 ```json
 {
@@ -91,7 +157,10 @@ sing-box outbound:
 }
 ```
 
-Mihomo proxy:
+</details>
+
+<details>
+<summary><strong>Mihomo proxy</strong></summary>
 
 ```yaml
 proxies:
@@ -101,96 +170,83 @@ proxies:
     port: 19080
 ```
 
-Your downstream client continues connecting to sing-box or Mihomo exactly as before. Only the server-side upstream changes.
+</details>
 
-## Control it by API
+## Control it from the web—or from code
 
-All protected calls send the control password as `Authorization: Bearer <password>`. The built-in Swagger UI at
-`/docs` lists every control endpoint and can execute requests directly. Click
-**Authorize**, paste the password itself without the `Bearer ` prefix, then use **Try it out**.
-The machine-readable OpenAPI 3.1 document is available at `/openapi.json` for agents,
-SDK generation, and external automation.
+Protected endpoints receive the control password as `Authorization: Bearer <password>`. `VESPERO_TOKEN` remains the internal environment-variable name for compatibility; the person using the console simply sees a password.
 
 ```bash
 PASSWORD="$(sudo sed -n 's/^VESPERO_TOKEN=//p' /etc/default/vespero)"
 
-# Discover providers and whether their local binaries are available
-curl -H "Authorization: Bearer $PASSWORD" http://127.0.0.1:18081/api/providers
+# Discover installed providers and their capabilities
+curl -H "Authorization: Bearer $PASSWORD" \
+  http://127.0.0.1:18081/api/providers
 
-# Direct
-curl -X POST -H "Authorization: Bearer $PASSWORD" \
-  -H "Content-Type: application/json" \
-  -d '{"provider":"direct"}' \
-  http://127.0.0.1:18081/api/egress/select
-
-# Tor, requesting a German exit
-curl -X POST -H "Authorization: Bearer $PASSWORD" \
+# Give every new connection a German Tor horizon
+curl -X POST \
+  -H "Authorization: Bearer $PASSWORD" \
   -H "Content-Type: application/json" \
   -d '{"provider":"tor","country":"DE"}' \
   http://127.0.0.1:18081/api/egress/select
-
-# VPNGate, after choosing an id from /api/nodes
-curl -X POST -H "Authorization: Bearer $PASSWORD" \
-  -H "Content-Type: application/json" \
-  -d '{"provider":"vpngate","node_id":"NODE_ID"}' \
-  http://127.0.0.1:18081/api/egress/select
 ```
 
-The earlier `/api/connect`, `/api/autoconnect`, and `/api/disconnect` endpoints remain compatible. Disconnect now means an explicit fallback to Direct, so the stable relay stays useful. Provider transitions themselves are fail-closed: new connections are rejected rather than leaking through Direct while the chosen route is unavailable.
+The embedded Swagger UI can authorize, inspect schemas, and execute every control endpoint without installing another tool.
+
+<p align="center">
+  <img src="assets/screenshots/api-console.png" alt="Véspero OpenAPI 3.1 Swagger console" width="100%">
+  <br><sub>The same control plane is legible to a person, a script, or an agent.</sub>
+</p>
 
 ## Configuration
 
-The important defaults are intentionally local:
+The important defaults are intentionally private:
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `VESPERO_CONTROL` | `127.0.0.1:18081` | Web/API listener |
+| `VESPERO_CONTROL` | `127.0.0.1:18081` | Web and API listener |
 | `VESPERO_RELAY` | `127.0.0.1:19080` | Stable HTTP/SOCKS5 listener |
-| `VESPERO_TOKEN` | generated by installer | Control password (internal compatibility name) |
+| `VESPERO_TOKEN` | Generated on install | Control password; compatibility name |
 | `VESPERO_TUN` | `vespero0` | VPNGate OpenVPN interface |
 | `VESPERO_TOR_CMD` | `tor` | Tor executable |
-| `VESPERO_TOR_SOCKS` | `127.0.0.1:19050` | Managed Tor client's local SOCKS port |
-| `VESPERO_RELAY_USER` / `VESPERO_RELAY_PASS` | empty | Optional relay authentication |
+| `VESPERO_TOR_SOCKS` | `127.0.0.1:19050` | Managed Tor SOCKS port |
+| `VESPERO_RELAY_USER` / `VESPERO_RELAY_PASS` | Empty | Optional relay authentication |
 
-See [`packaging/default.env`](packaging/default.env) for the complete set. New `VESPERO_*` variables take precedence; existing `VGL_*` deployments continue to work during migration.
+See [`packaging/default.env`](packaging/default.env) for the complete set. `VESPERO_*` values take precedence; legacy `VGL_*` names remain readable during migration.
 
-## Tor boundaries
+## Honest boundaries
 
-Véspero starts a **client-only** Tor process with its own data directory and local SOCKS port. If a country is selected, it writes `ExitNodes {CC}` with `StrictNodes 1` and waits for full bootstrap before activating the route.
+- The relay currently carries TCP. UDP-capable ingress protocols must disable proxied UDP or handle it outside Véspero.
+- Tor country selection is a circuit constraint, not a permanent or dedicated IP, and some countries may have no usable exits.
+- VPNGate is a live volunteer network. Availability, ownership, performance, and trust change over time.
+- Véspero exposes provider identity precisely because an exit is a route—not a promise of anonymity.
+- Unsafe application behavior remains unsafe regardless of which provider is selected.
 
-That has important consequences:
-
-- Tor support is TCP-only in the current relay.
-- A country is a circuit constraint, not a permanent or dedicated IP.
-- Some countries may have no usable exits, so selection can fail.
-- Tor cannot make unsafe application behavior anonymous. DNS is sent as a SOCKS domain request, but endpoint security still matters.
-
-## Develop and verify
+## Build confidence, not just binaries
 
 ```bash
+python3 scripts/check-readmes.py
 cargo fmt -- --check
-cargo clippy --all-targets -- -D warnings
-cargo test
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --locked
 
 cd web
 npm ci
 npm run build
 ```
 
-On Linux, the provider E2E test starts the real service, keeps one relay port,
-checks Direct, Tor automatic, Tor country selection, VPNGate, and the return to
-Direct against public IP/geo services. It requires `tor`, `openvpn`, `curl`,
-`jq`, root access for TUN, and a freshly built binary and web console.
+CI repeats the work across Ubuntu and Windows, builds Debian and Windows packages, installs them in clean target environments, verifies authentication and the embedded OpenAPI console, and publishes artifacts only after the matrix is green.
+
+The Linux live-provider test can also exercise Direct, Tor, country-constrained Tor, VPNGate, and restoration through the real relay:
 
 ```bash
 sudo VESPERO_E2E_FULL=1 ./scripts/e2e-linux.sh
 ```
 
-Success ends with `E2E_RESULT=PASS`. VPNGate is a live volunteer network, so
-the runner tries several current TCP candidates instead of trusting one node.
-
-The architecture and provider extension points are documented in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+Architecture details and provider extension rules live in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md); the next deliberate steps live in [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ---
 
-<div align="center"><em>Véspero does not ask the client to move. It changes the sky beyond it.</em></div>
+<div align="center">
+  <em>Véspero does not ask the client to move.<br>It changes the sky beyond the connection.</em>
+</div>
