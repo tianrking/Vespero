@@ -47,7 +47,7 @@ jobs:
       - uses: actions/checkout@v6
 
       - name: Install system dependencies
-        run: bash scripts/ci-apt-install.sh build-essential ca-certificates curl openvpn iproute2 iptables
+        run: bash scripts/ci-apt-install.sh build-essential ca-certificates curl openvpn iproute2 iptables shellcheck
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -67,6 +67,11 @@ jobs:
 
       - name: Check formatting
         run: cargo fmt -- --check
+
+      - name: Check shell scripts
+        run: |
+          bash -n scripts/*.sh
+          shellcheck scripts/*.sh
 
       - name: Check Rust
         run: cargo check --locked

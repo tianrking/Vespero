@@ -243,6 +243,12 @@ Linux 的真实 Provider 测试还能通过同一个 relay 依次验证 Direct�
 sudo VESPERO_E2E_FULL=1 ./scripts/e2e-linux.sh
 ```
 
+已安装的 Linux 网关还有一套更严格、会实际切换线路的发布验收。它会检查在线抢占、取消、进程与 TUN 清理、两种中继协议，以及配置存在时完整的 Hysteria2 链路；无论成功或失败，退出时都会恢复 Direct：
+
+```bash
+sudo VESPERO_REQUIRE_HYSTERIA=on ./scripts/live-ubuntu-check.sh
+```
+
 架构细节与 Provider 扩展规则见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)，下一步计划见 [`docs/ROADMAP.md`](docs/ROADMAP.md)。
 
 ---

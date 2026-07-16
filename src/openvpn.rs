@@ -11,6 +11,7 @@ use tracing::{info, warn};
 use crate::{
     egress::EgressRoute,
     model::{ActiveEgress, ConnectionPhase, Node, NodeStatus, ProviderId},
+    selection,
     store::{AppState, save_nodes, save_runtime, unix_now},
     transition::{TransitionTicket, is_cancelled},
 };
@@ -160,9 +161,58 @@ pub(crate) async fn connect_node_locked(
             }
             if ticket.is_cancelled() {
                 terminate_child(state, &mut child).await.ok();
+                cleanup_policy_routing().await.ok();
                 cleanup_tunnel_device(state).await;
                 return Err(ticket.cancellation_error());
             }
+
+            // Make the interface available to the local relay only while this
+            // transition is still current. Runtime status remains not-ready,
+            // so the route is not committed until a real public request has
+            // passed through the tunnel.
+            {
+                let Some(_route_guard) = state.transitions.guard_current(ticket.id()).await else {
+                    terminate_child(state, &mut child).await.ok();
+                    cleanup_policy_routing().await.ok();
+                    cleanup_tunnel_device(state).await;
+                    return Err(ticket.cancellation_error());
+                };
+                *state.egress_route.write().await = EgressRoute::Interface {
+                    device: state.cfg.tunnel_device.clone(),
+                    dns_over_tunnel: state.cfg.dns_over_tun,
+                    dns_server: state.cfg.dns_server.clone(),
+                };
+            }
+            state
+                .transition_progress(
+                    ticket.id(),
+                    ConnectionPhase::Verifying,
+                    96,
+                    "Checking the public exit through the tunnel",
+                )
+                .await;
+            let verified_exit = tokio::select! {
+                _ = ticket.cancelled() => Err(ticket.cancellation_error()),
+                result = selection::check_exit_ip(state) => result,
+            };
+            let exit_ip = match verified_exit {
+                Ok((ip, _latency_ms)) => ip,
+                Err(err) if is_cancelled(&err) => {
+                    terminate_child(state, &mut child).await.ok();
+                    cleanup_policy_routing().await.ok();
+                    cleanup_tunnel_device(state).await;
+                    return Err(err);
+                }
+                Err(err) => {
+                    terminate_child(state, &mut child).await.ok();
+                    cleanup_policy_routing().await.ok();
+                    cleanup_tunnel_device(state).await;
+                    let message = format!("tunnel exit verification failed: {err}");
+                    mark_failed(state, &node, message.clone(), ticket.id()).await;
+                    return Err(anyhow::anyhow!(message));
+                }
+            };
+
             let Some(_commit_guard) = state.transitions.guard_current(ticket.id()).await else {
                 terminate_child(state, &mut child).await.ok();
                 cleanup_policy_routing().await.ok();
@@ -184,12 +234,6 @@ pub(crate) async fn connect_node_locked(
             });
 
             let _ = state.tunnel_health_tx.send(true);
-
-            *state.egress_route.write().await = EgressRoute::Interface {
-                device: state.cfg.tunnel_device.clone(),
-                dns_over_tunnel: state.cfg.dns_over_tun,
-                dns_server: state.cfg.dns_server.clone(),
-            };
 
             {
                 let mut guard = state.openvpn.lock().await;
@@ -227,7 +271,11 @@ pub(crate) async fn connect_node_locked(
                 save_runtime(&state.cfg, &runtime).await.ok();
             }
             state
-                .log("INFO", "openvpn", format!("connected {}", node.id))
+                .log(
+                    "INFO",
+                    "openvpn",
+                    format!("connected {} with verified exit {exit_ip}", node.id),
+                )
                 .await;
 
             Ok(format!("connected {}", node.id))

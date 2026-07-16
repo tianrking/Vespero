@@ -243,6 +243,12 @@ The Linux live-provider test can also exercise Direct, Tor, country-constrained 
 sudo VESPERO_E2E_FULL=1 ./scripts/e2e-linux.sh
 ```
 
+An installed Linux gateway has a stricter, disruptive release acceptance test. It verifies live preemption, cancellation, process/TUN cleanup, both relay protocols, and—when configured—the complete Hysteria2 path. It always restores Direct on exit:
+
+```bash
+sudo VESPERO_REQUIRE_HYSTERIA=on ./scripts/live-ubuntu-check.sh
+```
+
 Architecture details and provider extension rules live in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md); the next deliberate steps live in [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ---

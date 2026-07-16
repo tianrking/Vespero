@@ -243,6 +243,12 @@ La prueba Linux de proveedores reales también puede recorrer Direct, Tor, Tor l
 sudo VESPERO_E2E_FULL=1 ./scripts/e2e-linux.sh
 ```
 
+Una pasarela Linux ya instalada dispone de una aceptación de versión más estricta y disruptiva. Comprueba la sustitución y cancelación en vivo, la limpieza de procesos/TUN, ambos protocolos del relay y, cuando está configurada, la ruta Hysteria2 completa. Siempre restaura Direct al salir:
+
+```bash
+sudo VESPERO_REQUIRE_HYSTERIA=on ./scripts/live-ubuntu-check.sh
+```
+
 La arquitectura y las reglas de extensión viven en [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md); los próximos pasos deliberados, en [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ---
