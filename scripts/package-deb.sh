@@ -53,7 +53,7 @@ install -m 0755 "$ROOT_DIR/target/release/vespero" "$BUILD_DIR/opt/vespero/vespe
 cp -R "$ROOT_DIR/web/dist/." "$BUILD_DIR/opt/vespero/web/"
 install -m 0644 "$ROOT_DIR/README.md" "$BUILD_DIR/opt/vespero/README.md"
 install -m 0644 "$ROOT_DIR/systemd/vespero.service" "$BUILD_DIR/lib/systemd/system/vespero.service"
-install -m 0644 "$ROOT_DIR/packaging/default.env" "$BUILD_DIR/etc/default/vespero"
+install -m 0600 "$ROOT_DIR/packaging/default.env" "$BUILD_DIR/etc/default/vespero"
 ln -s /opt/vespero/vespero "$BUILD_DIR/usr/bin/vespero"
 
 cat > "$BUILD_DIR/DEBIAN/control" <<EOF
@@ -85,8 +85,9 @@ if grep -q '^VESPERO_TOKEN=__GENERATE_ON_INSTALL__$' "$CONFIG_FILE"; then
     TOKEN="$(date +%s%N | sha256sum | awk '{print $1}' | cut -c1-36)"
   fi
   sed -i "s/^VESPERO_TOKEN=.*/VESPERO_TOKEN=${TOKEN}/" "$CONFIG_FILE"
-  echo "Generated control token: ${TOKEN}"
+  echo "Generated a control token in ${CONFIG_FILE}."
 fi
+chmod 0600 "$CONFIG_FILE"
 
 mkdir -p /opt/vespero/data /opt/vespero/web
 chmod 700 /opt/vespero/data || true

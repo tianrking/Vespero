@@ -74,7 +74,7 @@ ssh -L 18081:127.0.0.1:18081 root@YOUR_VPS
 - Config: `/etc/default/vespero`
 - Service: `vespero.service`
 
-The installer prints a generated control token. Do not expose the control port or an unauthenticated relay directly to the Internet.
+The installer stores the generated control token in the root-only configuration file. Read it when needed with `sudo grep '^VESPERO_TOKEN=' /etc/default/vespero`. Do not expose the control port or an unauthenticated relay directly to the Internet.
 
 ## Put it behind sing-box or Mihomo
 

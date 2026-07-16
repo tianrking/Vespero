@@ -39,14 +39,11 @@ curl -fL "$DEB_URL" -o "$TMP_DEB"
 
 apt-get install -y "$TMP_DEB"
 
-TOKEN="$(grep '^VESPERO_TOKEN=' /etc/default/vespero 2>/dev/null | cut -d= -f2- || true)"
 echo
 echo "Installed Véspero."
 echo "Control UI: http://127.0.0.1:18081"
 echo "Relay:      socks5/http://127.0.0.1:19080"
-if [ -n "$TOKEN" ]; then
-  echo "Token:      $TOKEN"
-fi
+echo "Token:      stored in /etc/default/vespero (root-only)"
 echo
 echo "Remote UI tunnel:"
 echo "  ssh -L 18081:127.0.0.1:18081 root@YOUR_VPS_IP"

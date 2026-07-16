@@ -50,7 +50,7 @@ cp -R "$ROOT_DIR/web/dist/." "$INSTALL_DIR/web/"
 install -m 0644 "$ROOT_DIR/systemd/vespero.service" "$SERVICE_FILE"
 
 if [ ! -f "$DEFAULT_FILE" ]; then
-  install -m 0644 "$ROOT_DIR/packaging/default.env" "$DEFAULT_FILE"
+  install -m 0600 "$ROOT_DIR/packaging/default.env" "$DEFAULT_FILE"
 fi
 
 if grep -q '^VESPERO_TOKEN=__GENERATE_ON_INSTALL__$' "$DEFAULT_FILE"; then
@@ -60,9 +60,8 @@ if grep -q '^VESPERO_TOKEN=__GENERATE_ON_INSTALL__$' "$DEFAULT_FILE"; then
     TOKEN="$(date +%s%N | sha256sum | awk '{print $1}' | cut -c1-36)"
   fi
   sed -i "s/^VESPERO_TOKEN=.*/VESPERO_TOKEN=${TOKEN}/" "$DEFAULT_FILE"
-else
-  TOKEN="$(grep '^VESPERO_TOKEN=' "$DEFAULT_FILE" 2>/dev/null | cut -d= -f2- || true)"
 fi
+chmod 0600 "$DEFAULT_FILE"
 
 systemctl daemon-reload
 systemctl enable vespero.service
@@ -71,8 +70,6 @@ systemctl restart vespero.service
 echo "Installed."
 echo "Control panel: http://127.0.0.1:18081"
 echo "Local relay:   socks5/http://127.0.0.1:19080"
-if [ -n "${TOKEN:-}" ]; then
-  echo "Token:         $TOKEN"
-fi
+echo "Control token: stored in $DEFAULT_FILE (root-only)"
 echo "Use SSH tunnel for remote control:"
 echo "  ssh -L 18081:127.0.0.1:18081 root@VPS_IP"

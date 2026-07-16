@@ -189,6 +189,7 @@ jobs:
               test -f /opt/vespero/web/index.html
               test -f /lib/systemd/system/vespero.service
               grep -q "^VESPERO_WEB_DIR=/opt/vespero/web" /etc/default/vespero
+              test "$(stat -c "%a" /etc/default/vespero)" = "600"
 
               TOKEN="$(grep "^VESPERO_TOKEN=" /etc/default/vespero | cut -d= -f2-)"
               test -n "$TOKEN"
