@@ -94,18 +94,36 @@ pub async fn check_exit_ip(state: &AppState) -> anyhow::Result<(String, u128)> {
         .timeout(std::time::Duration::from_secs(8))
         .build()?;
     let started = std::time::Instant::now();
-    let ip = client
-        .get("https://api.ipify.org")
-        .send()
-        .await?
-        .error_for_status()?
-        .text()
-        .await?;
-    let latency_ms = started.elapsed().as_millis();
-    state
-        .log("INFO", "health", format!("exit ip checked: {ip}"))
+    let mut failures = Vec::new();
+    for endpoint in [
+        "https://api.ipify.org",
+        "https://ifconfig.me/ip",
+        "https://icanhazip.com",
+    ] {
+        let result = async {
+            let response = client.get(endpoint).send().await?.error_for_status()?;
+            let body = response.text().await?;
+            parse_public_ip(&body)
+        }
         .await;
-    Ok((ip.trim().to_string(), latency_ms))
+        match result {
+            Ok(ip) => {
+                let latency_ms = started.elapsed().as_millis();
+                state
+                    .log("INFO", "health", format!("exit ip checked: {ip}"))
+                    .await;
+                return Ok((ip.to_string(), latency_ms));
+            }
+            Err(err) => failures.push(format!("{endpoint}: {err}")),
+        }
+    }
+    anyhow::bail!("all exit IP services failed: {}", failures.join("; "))
+}
+
+fn parse_public_ip(body: &str) -> anyhow::Result<std::net::IpAddr> {
+    body.trim()
+        .parse()
+        .map_err(|err| anyhow::anyhow!("invalid IP response: {err}"))
 }
 
 /// Lightweight check that the local relay listener is accepting connections.
@@ -180,6 +198,19 @@ mod tests {
         // Missing both leaves 0, which the ranker then deprioritizes.
         let unknown = node("c", NodeStatus::Available, 0, 100);
         assert_eq!(effective_latency(&unknown), 0);
+    }
+
+    #[test]
+    fn public_ip_response_is_trimmed_and_validated() {
+        assert_eq!(
+            parse_public_ip("203.0.113.8\n").unwrap(),
+            "203.0.113.8".parse::<std::net::IpAddr>().unwrap()
+        );
+        assert_eq!(
+            parse_public_ip("2001:db8::8").unwrap(),
+            "2001:db8::8".parse::<std::net::IpAddr>().unwrap()
+        );
+        assert!(parse_public_ip("not an address").is_err());
     }
 
     #[test]
