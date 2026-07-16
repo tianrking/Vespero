@@ -85,7 +85,7 @@ if grep -q '^VESPERO_TOKEN=__GENERATE_ON_INSTALL__$' "$CONFIG_FILE"; then
     TOKEN="$(date +%s%N | sha256sum | awk '{print $1}' | cut -c1-36)"
   fi
   sed -i "s/^VESPERO_TOKEN=.*/VESPERO_TOKEN=${TOKEN}/" "$CONFIG_FILE"
-  echo "Generated a control token in ${CONFIG_FILE}."
+  echo "Generated a control password in ${CONFIG_FILE}."
 fi
 chmod 0600 "$CONFIG_FILE"
 

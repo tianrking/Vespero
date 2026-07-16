@@ -43,7 +43,7 @@ echo
 echo "Installed Véspero."
 echo "Control UI: http://127.0.0.1:18081"
 echo "Relay:      socks5/http://127.0.0.1:19080"
-echo "Token:      stored in /etc/default/vespero (root-only)"
+echo "Password:   stored in /etc/default/vespero (root-only)"
 echo
 echo "Remote UI tunnel:"
 echo "  ssh -L 18081:127.0.0.1:18081 root@YOUR_VPS_IP"

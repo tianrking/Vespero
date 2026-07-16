@@ -197,7 +197,7 @@ function App() {
   React.useEffect(() => {
     if (!token) {
       resetControlData();
-      setNotice("Enter the control token to continue");
+      setNotice("Enter the control password to continue");
       setAuthState("error");
       return;
     }
@@ -304,14 +304,14 @@ function App() {
   function saveToken() {
     const nextToken = tokenInput.trim();
     if (!nextToken) {
-      setNotice(token ? "Enter a new token to replace the stored token" : "Control token is required");
+      setNotice(token ? "Enter a new password to replace the stored password" : "Control password is required");
       return;
     }
     localStorage.setItem("vespero_token", nextToken);
     localStorage.removeItem("vgl_token");
     setToken(nextToken);
     setTokenInput("");
-    setNotice("Checking token");
+    setNotice("Checking password");
     setAuthState("unknown");
   }
 
@@ -321,7 +321,7 @@ function App() {
     setToken("");
     setTokenInput("");
     resetControlData();
-    setNotice("Control token removed");
+    setNotice("Control password removed");
     setAuthState("error");
   }
 
@@ -476,7 +476,7 @@ function App() {
         </div>
         <div className="tokenBox">
           <span className={`authBadge ${authState}`}>
-            {authState === "ok" ? "Authorized" : authState === "error" ? token ? "Invalid token" : "Token needed" : "Checking"}
+            {authState === "ok" ? "Authorized" : authState === "error" ? token ? "Invalid password" : "Password needed" : "Checking"}
           </span>
           <input
             value={tokenInput}
@@ -485,7 +485,7 @@ function App() {
             type="password"
             autoComplete="off"
             spellCheck={false}
-            placeholder={token ? "Token stored · enter to replace" : "Control token"}
+            placeholder={token ? "Password stored · enter to replace" : "Control password"}
           />
           <button disabled={!tokenInput.trim()} onClick={saveToken}><Save size={16} /> Save</button>
           <button className="danger" disabled={!token} onClick={clearToken}><Ban size={16} /> Clear</button>
@@ -503,7 +503,7 @@ function App() {
             <div className="beacon"><Navigation size={28} /></div>
             <span>Active egress</span>
             <strong>{authState !== "ok" ? "Authorization required" : status?.egress_ready === false ? "Route unavailable" : activeEgress?.label || "Unknown"}</strong>
-            <small>{authState !== "ok" ? "Enter a control token above" : status?.egress_ready === false ? status.last_message : activeEgress?.provider === "vpngate" ? activeNode?.remote_host : activeEgress?.provider === "tor" ? "Tor SOCKS upstream · TCP" : "Host network"}</small>
+            <small>{authState !== "ok" ? "Enter the control password above" : status?.egress_ready === false ? status.last_message : activeEgress?.provider === "vpngate" ? activeNode?.remote_host : activeEgress?.provider === "tor" ? "Tor SOCKS upstream · TCP" : "Host network"}</small>
           </div>
         </section>
 

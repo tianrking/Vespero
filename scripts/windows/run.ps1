@@ -97,7 +97,7 @@ if (!(Test-Path $Exe)) {
 Write-Host "Véspero for Windows"
 Write-Host "Control UI: http://$env:VESPERO_CONTROL"
 Write-Host "Relay:      socks5/http://$env:VESPERO_RELAY"
-Write-Host "Token:      $env:VESPERO_TOKEN"
+Write-Host "Password:   $env:VESPERO_TOKEN"
 Write-Host ""
 Write-Host "Windows note: VPNGate device binding is Linux-only; Direct and Tor work normally."
 Write-Host "Use Linux for isolated VPNGate tunnel routing."

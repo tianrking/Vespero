@@ -74,6 +74,6 @@ systemctl restart vespero.service
 echo "Installed."
 echo "Control panel: http://127.0.0.1:18081"
 echo "Local relay:   socks5/http://127.0.0.1:19080"
-echo "Control token: stored in $DEFAULT_FILE (root-only)"
+echo "Control password: stored in $DEFAULT_FILE (root-only)"
 echo "Use SSH tunnel for remote control:"
 echo "  ssh -L 18081:127.0.0.1:18081 root@VPS_IP"

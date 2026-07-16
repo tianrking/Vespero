@@ -118,7 +118,7 @@ struct AutoConnectResponse {
     tag = "Status",
     responses(
         (status = 200, description = "Current runtime status", body = crate::model::RuntimeStatus),
-        (status = 401, description = "Missing or invalid control token", body = ErrorResponse)
+        (status = 401, description = "Missing or invalid control password", body = ErrorResponse)
     )
 )]
 fn status() {}
@@ -130,7 +130,7 @@ fn status() {}
     tag = "Egress",
     responses(
         (status = 200, description = "Provider catalog", body = ProviderListResponse),
-        (status = 401, description = "Missing or invalid control token", body = ErrorResponse)
+        (status = 401, description = "Missing or invalid control password", body = ErrorResponse)
     )
 )]
 fn providers() {}
@@ -142,7 +142,7 @@ fn providers() {}
     tag = "Egress",
     responses(
         (status = 200, description = "Active route and readiness", body = CurrentEgressResponse),
-        (status = 401, description = "Missing or invalid control token", body = ErrorResponse)
+        (status = 401, description = "Missing or invalid control password", body = ErrorResponse)
     )
 )]
 fn current_egress() {}
@@ -155,7 +155,7 @@ fn current_egress() {}
     request_body(content = SelectEgressRequest, description = "Provider and optional country or node", content_type = "application/json"),
     responses(
         (status = 200, description = "Route activated", body = SelectEgressResponse),
-        (status = 401, description = "Missing or invalid control token", body = ErrorResponse),
+        (status = 401, description = "Missing or invalid control password", body = ErrorResponse),
         (status = 502, description = "Provider could not be activated", body = ErrorResponse)
     )
 )]
@@ -168,7 +168,7 @@ fn select_egress() {}
     tag = "VPNGate",
     responses(
         (status = 200, description = "VPNGate node catalog", body = NodeListResponse),
-        (status = 401, description = "Missing or invalid control token", body = ErrorResponse)
+        (status = 401, description = "Missing or invalid control password", body = ErrorResponse)
     )
 )]
 fn nodes() {}
@@ -180,7 +180,7 @@ fn nodes() {}
     tag = "Status",
     responses(
         (status = 200, description = "In-memory event log", body = LogListResponse),
-        (status = 401, description = "Missing or invalid control token", body = ErrorResponse)
+        (status = 401, description = "Missing or invalid control password", body = ErrorResponse)
     )
 )]
 fn logs() {}
@@ -192,7 +192,7 @@ fn logs() {}
     tag = "Status",
     responses(
         (status = 200, description = "Health snapshot", body = HealthResponse),
-        (status = 401, description = "Missing or invalid control token", body = ErrorResponse)
+        (status = 401, description = "Missing or invalid control password", body = ErrorResponse)
     )
 )]
 fn health() {}
@@ -204,7 +204,7 @@ fn health() {}
     tag = "Status",
     responses(
         (status = 200, description = "Current relay exit IP", body = ExitIpResponse),
-        (status = 401, description = "Missing or invalid control token", body = ErrorResponse),
+        (status = 401, description = "Missing or invalid control password", body = ErrorResponse),
         (status = 502, description = "Exit IP check failed", body = ErrorResponse)
     )
 )]
@@ -217,7 +217,7 @@ fn exit_ip() {}
     tag = "Settings",
     responses(
         (status = 200, description = "Current routing settings", body = GatewaySettings),
-        (status = 401, description = "Missing or invalid control token", body = ErrorResponse)
+        (status = 401, description = "Missing or invalid control password", body = ErrorResponse)
     )
 )]
 fn settings() {}
@@ -230,7 +230,7 @@ fn settings() {}
     request_body(content = GatewaySettings, content_type = "application/json"),
     responses(
         (status = 200, description = "Settings saved", body = SettingsResponse),
-        (status = 401, description = "Missing or invalid control token", body = ErrorResponse),
+        (status = 401, description = "Missing or invalid control password", body = ErrorResponse),
         (status = 500, description = "Settings could not be persisted", body = ErrorResponse)
     )
 )]
@@ -244,7 +244,7 @@ fn update_settings() {}
     request_body(content = FavoriteRequest, content_type = "application/json"),
     responses(
         (status = 200, description = "Favorite list updated", body = SettingsResponse),
-        (status = 401, description = "Missing or invalid control token", body = ErrorResponse)
+        (status = 401, description = "Missing or invalid control password", body = ErrorResponse)
     )
 )]
 fn favorite() {}
@@ -257,7 +257,7 @@ fn favorite() {}
     request_body(content = ConnectRequest, content_type = "application/json"),
     responses(
         (status = 200, description = "Probe result", body = NodeTestResponse),
-        (status = 401, description = "Missing or invalid control token", body = ErrorResponse),
+        (status = 401, description = "Missing or invalid control password", body = ErrorResponse),
         (status = 404, description = "Node id was not found", body = ErrorResponse)
     )
 )]
@@ -271,7 +271,7 @@ fn test_node() {}
     request_body(content = NodeTestBatchRequest, content_type = "application/json"),
     responses(
         (status = 200, description = "Batch probe results", body = NodeTestsResponse),
-        (status = 401, description = "Missing or invalid control token", body = ErrorResponse)
+        (status = 401, description = "Missing or invalid control password", body = ErrorResponse)
     )
 )]
 fn test_nodes() {}
@@ -283,7 +283,7 @@ fn test_nodes() {}
     tag = "VPNGate",
     responses(
         (status = 200, description = "Catalog refreshed", body = RefreshResponse),
-        (status = 401, description = "Missing or invalid control token", body = ErrorResponse),
+        (status = 401, description = "Missing or invalid control password", body = ErrorResponse),
         (status = 502, description = "Catalog refresh failed", body = ErrorResponse)
     )
 )]
@@ -296,7 +296,7 @@ fn refresh() {}
     tag = "VPNGate",
     responses(
         (status = 200, description = "Selected node activated", body = AutoConnectResponse),
-        (status = 401, description = "Missing or invalid control token", body = ErrorResponse),
+        (status = 401, description = "Missing or invalid control password", body = ErrorResponse),
         (status = 404, description = "No candidate matched the policy", body = ErrorResponse),
         (status = 502, description = "Selected node could not be activated", body = ErrorResponse)
     )
@@ -311,7 +311,7 @@ fn autoconnect() {}
     request_body(content = ConnectRequest, content_type = "application/json"),
     responses(
         (status = 200, description = "Node activated", body = SelectEgressResponse),
-        (status = 401, description = "Missing or invalid control token", body = ErrorResponse),
+        (status = 401, description = "Missing or invalid control password", body = ErrorResponse),
         (status = 502, description = "Node could not be activated", body = ErrorResponse)
     )
 )]
@@ -324,7 +324,7 @@ fn connect() {}
     tag = "Egress",
     responses(
         (status = 200, description = "Direct route activated", body = SelectEgressResponse),
-        (status = 401, description = "Missing or invalid control token", body = ErrorResponse),
+        (status = 401, description = "Missing or invalid control password", body = ErrorResponse),
         (status = 500, description = "Direct route could not be restored", body = ErrorResponse)
     )
 )]
@@ -335,7 +335,7 @@ fn disconnect() {}
     info(
         title = "Véspero Control API",
         version = env!("CARGO_PKG_VERSION"),
-        description = "Inspect and switch the egress behind Véspero's stable HTTP/SOCKS5 relay. Use Authorize with the VESPERO_TOKEN value; enter the token itself without the Bearer prefix."
+        description = "Inspect and switch the egress behind Véspero's stable HTTP/SOCKS5 relay. Use Authorize with the control password stored as VESPERO_TOKEN; enter the password itself without the Bearer prefix."
     ),
     paths(
         status,
@@ -411,9 +411,9 @@ impl Modify for SecurityAddon {
                 SecurityScheme::Http(
                     HttpBuilder::new()
                         .scheme(HttpAuthScheme::Bearer)
-                        .bearer_format("VESPERO_TOKEN")
+                        .bearer_format("control password")
                         .description(Some(
-                            "Control-plane bearer token generated during installation",
+                            "Control password generated during installation and stored in the root-only configuration",
                         ))
                         .build(),
                 ),
