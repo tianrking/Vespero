@@ -36,57 +36,98 @@ pub struct Config {
     pub probe_timeout: Duration,
     // P2-1: geo/ASN enrichment via ip-api.com batch endpoint.
     pub enrich_enabled: bool,
+    // Tor is an optional, managed local client. Véspero never runs a relay.
+    pub tor_cmd: String,
+    pub tor_socks_addr: SocketAddr,
+    pub tor_bootstrap_timeout: Duration,
 }
 
 impl Config {
     pub fn from_env() -> anyhow::Result<Self> {
-        let data_dir = env::var("VGL_DATA_DIR")
+        let data_dir = env_value("VESPERO_DATA_DIR", "VGL_DATA_DIR")
             .map(PathBuf::from)
-            .unwrap_or_else(|_| PathBuf::from("./gateway_data"));
-        let web_dir = env::var("VGL_WEB_DIR")
+            .unwrap_or_else(|| PathBuf::from("./vespero_data"));
+        let web_dir = env_value("VESPERO_WEB_DIR", "VGL_WEB_DIR")
             .map(PathBuf::from)
-            .unwrap_or_else(|_| PathBuf::from("./web/dist"));
-        let control_addr = env::var("VGL_CONTROL")
-            .unwrap_or_else(|_| "127.0.0.1:18081".to_string())
+            .unwrap_or_else(|| PathBuf::from("./web/dist"));
+        let control_addr = env_value("VESPERO_CONTROL", "VGL_CONTROL")
+            .unwrap_or_else(|| "127.0.0.1:18081".to_string())
             .parse()?;
-        let relay_addr = env::var("VGL_RELAY")
-            .unwrap_or_else(|_| "127.0.0.1:19080".to_string())
+        let relay_addr = env_value("VESPERO_RELAY", "VGL_RELAY")
+            .unwrap_or_else(|| "127.0.0.1:19080".to_string())
             .parse()?;
 
         Ok(Self {
             data_dir,
             web_dir,
-            catalog_url: env::var("VGL_CATALOG_URL")
-                .unwrap_or_else(|_| "https://www.vpngate.net/api/iphone/".to_string()),
+            catalog_url: env_value("VESPERO_VPNGATE_CATALOG_URL", "VGL_CATALOG_URL")
+                .unwrap_or_else(|| "https://www.vpngate.net/api/iphone/".to_string()),
             control_addr,
             relay_addr,
-            tunnel_device: env::var("VGL_TUN").unwrap_or_else(|_| "vgl0".to_string()),
-            api_token: env::var("VGL_TOKEN").ok().filter(|v| !v.trim().is_empty()),
-            openvpn_cmd: env::var("OPENVPN_CMD").unwrap_or_else(|_| "openvpn".to_string()),
-            openvpn_user: env::var("OPENVPN_AUTH_USER").unwrap_or_else(|_| "vpn".to_string()),
-            openvpn_pass: env::var("OPENVPN_AUTH_PASS").unwrap_or_else(|_| "vpn".to_string()),
-            refresh_interval: env_duration("VGL_REFRESH_SECONDS", 1260),
-            connect_timeout: env_duration("VGL_CONNECT_TIMEOUT_SECONDS", 35),
-            max_nodes: env_usize("VGL_MAX_NODES", 300),
-            upstream_proxy: env::var("VGL_UPSTREAM_PROXY")
-                .ok()
+            tunnel_device: env_value("VESPERO_TUN", "VGL_TUN")
+                .unwrap_or_else(|| "vespero0".to_string()),
+            api_token: env_value("VESPERO_TOKEN", "VGL_TOKEN").filter(|v| !v.trim().is_empty()),
+            openvpn_cmd: env_value("VESPERO_OPENVPN_CMD", "OPENVPN_CMD")
+                .unwrap_or_else(|| "openvpn".to_string()),
+            openvpn_user: env_value("VESPERO_OPENVPN_AUTH_USER", "OPENVPN_AUTH_USER")
+                .unwrap_or_else(|| "vpn".to_string()),
+            openvpn_pass: env_value("VESPERO_OPENVPN_AUTH_PASS", "OPENVPN_AUTH_PASS")
+                .unwrap_or_else(|| "vpn".to_string()),
+            refresh_interval: env_duration("VESPERO_REFRESH_SECONDS", "VGL_REFRESH_SECONDS", 1260),
+            connect_timeout: env_duration(
+                "VESPERO_CONNECT_TIMEOUT_SECONDS",
+                "VGL_CONNECT_TIMEOUT_SECONDS",
+                35,
+            ),
+            max_nodes: env_usize("VESPERO_MAX_NODES", "VGL_MAX_NODES", 300),
+            upstream_proxy: env_value("VESPERO_UPSTREAM_PROXY", "VGL_UPSTREAM_PROXY")
                 .map(|v| v.trim().to_string())
                 .filter(|v| !v.is_empty()),
-            relay_user: env::var("VGL_RELAY_USER")
-                .ok()
+            relay_user: env_value("VESPERO_RELAY_USER", "VGL_RELAY_USER")
                 .map(|v| v.trim().to_string())
                 .filter(|v| !v.is_empty()),
-            relay_pass: env::var("VGL_RELAY_PASS").ok().filter(|v| !v.is_empty()),
-            relay_max_connections: env_usize("VGL_RELAY_MAX_CONNECTIONS", 256),
-            blacklist_ttl: env_duration("VGL_BLACKLIST_TTL_SECONDS", 1800),
-            health_interval: env_duration("VGL_HEALTH_INTERVAL_SECONDS", 30),
-            health_fail_threshold: env_u32("VGL_HEALTH_FAIL_THRESHOLD", 2),
-            dns_over_tun: env_bool("VGL_DNS_OVER_TUN", true),
-            dns_server: env::var("VGL_DNS_SERVER").unwrap_or_else(|_| "1.1.1.1".to_string()),
-            deep_probe: env_bool("VGL_DEEP_PROBE", true),
-            probe_concurrency: env_usize("VGL_PROBE_CONCURRENCY", 6),
-            probe_timeout: env_duration("VGL_PROBE_TIMEOUT_SECONDS", 8),
-            enrich_enabled: env_bool("VGL_ENRICH_ENABLED", true),
+            relay_pass: env_value("VESPERO_RELAY_PASS", "VGL_RELAY_PASS").filter(|v| !v.is_empty()),
+            relay_max_connections: env_usize(
+                "VESPERO_RELAY_MAX_CONNECTIONS",
+                "VGL_RELAY_MAX_CONNECTIONS",
+                256,
+            ),
+            blacklist_ttl: env_duration(
+                "VESPERO_BLACKLIST_TTL_SECONDS",
+                "VGL_BLACKLIST_TTL_SECONDS",
+                1800,
+            ),
+            health_interval: env_duration(
+                "VESPERO_HEALTH_INTERVAL_SECONDS",
+                "VGL_HEALTH_INTERVAL_SECONDS",
+                30,
+            ),
+            health_fail_threshold: env_u32(
+                "VESPERO_HEALTH_FAIL_THRESHOLD",
+                "VGL_HEALTH_FAIL_THRESHOLD",
+                2,
+            ),
+            dns_over_tun: env_bool("VESPERO_DNS_OVER_TUN", "VGL_DNS_OVER_TUN", true),
+            dns_server: env_value("VESPERO_DNS_SERVER", "VGL_DNS_SERVER")
+                .unwrap_or_else(|| "1.1.1.1".to_string()),
+            deep_probe: env_bool("VESPERO_DEEP_PROBE", "VGL_DEEP_PROBE", true),
+            probe_concurrency: env_usize("VESPERO_PROBE_CONCURRENCY", "VGL_PROBE_CONCURRENCY", 6),
+            probe_timeout: env_duration(
+                "VESPERO_PROBE_TIMEOUT_SECONDS",
+                "VGL_PROBE_TIMEOUT_SECONDS",
+                8,
+            ),
+            enrich_enabled: env_bool("VESPERO_ENRICH_ENABLED", "VGL_ENRICH_ENABLED", true),
+            tor_cmd: env_value("VESPERO_TOR_CMD", "VGL_TOR_CMD")
+                .unwrap_or_else(|| "tor".to_string()),
+            tor_socks_addr: env_value("VESPERO_TOR_SOCKS", "VGL_TOR_SOCKS")
+                .unwrap_or_else(|| "127.0.0.1:19050".to_string())
+                .parse()?,
+            tor_bootstrap_timeout: env_duration(
+                "VESPERO_TOR_BOOTSTRAP_TIMEOUT_SECONDS",
+                "VGL_TOR_BOOTSTRAP_TIMEOUT_SECONDS",
+                60,
+            ),
         })
     }
 
@@ -114,34 +155,43 @@ impl Config {
     pub fn ip_cache_file(&self) -> PathBuf {
         self.data_dir.join("ip_cache.json")
     }
+
+    pub fn tor_dir(&self) -> PathBuf {
+        self.data_dir.join("tor")
+    }
+
+    pub fn torrc_file(&self) -> PathBuf {
+        self.tor_dir().join("torrc")
+    }
 }
 
-fn env_usize(name: &str, default: usize) -> usize {
-    env::var(name)
-        .ok()
+fn env_value(primary: &str, legacy: &str) -> Option<String> {
+    env::var(primary).ok().or_else(|| env::var(legacy).ok())
+}
+
+fn env_usize(primary: &str, legacy: &str, default: usize) -> usize {
+    env_value(primary, legacy)
         .and_then(|v| v.parse().ok())
         .filter(|v: &usize| *v > 0)
         .unwrap_or(default)
 }
 
-fn env_u32(name: &str, default: u32) -> u32 {
-    env::var(name)
-        .ok()
+fn env_u32(primary: &str, legacy: &str, default: u32) -> u32 {
+    env_value(primary, legacy)
         .and_then(|v| v.parse().ok())
         .unwrap_or(default)
 }
 
-fn env_duration(name: &str, default_secs: u64) -> Duration {
+fn env_duration(primary: &str, legacy: &str, default_secs: u64) -> Duration {
     Duration::from_secs(
-        env::var(name)
-            .ok()
+        env_value(primary, legacy)
             .and_then(|v| v.parse().ok())
             .unwrap_or(default_secs),
     )
 }
 
-fn env_bool(name: &str, default: bool) -> bool {
-    match env::var(name).ok().map(|v| v.trim().to_ascii_lowercase()) {
+fn env_bool(primary: &str, legacy: &str, default: bool) -> bool {
+    match env_value(primary, legacy).map(|v| v.trim().to_ascii_lowercase()) {
         Some(v) if v.is_empty() => default,
         Some(v) => matches!(v.as_str(), "1" | "true" | "yes" | "on"),
         None => default,

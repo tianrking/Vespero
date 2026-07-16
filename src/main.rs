@@ -2,6 +2,7 @@ mod catalog;
 mod config;
 mod diagnostics;
 mod dns;
+mod egress;
 mod enrich;
 mod model;
 mod openvpn;
@@ -10,6 +11,7 @@ mod proxy;
 mod selection;
 mod server;
 mod store;
+mod tor;
 mod watchdog;
 
 use tokio::net::TcpListener;
@@ -61,14 +63,12 @@ async fn main() -> anyhow::Result<()> {
 
     let relay_addr = cfg.relay_addr;
     let relay_opts = proxy::RelayOpts {
-        tunnel_device: cfg.tunnel_device.clone(),
+        egress_route: state.egress_route.clone(),
         auth: proxy::RelayAuth {
             user: cfg.relay_user.clone(),
             pass: cfg.relay_pass.clone(),
         },
         max_conns: cfg.relay_max_connections,
-        dns_over_tun: cfg.dns_over_tun,
-        dns_server: cfg.dns_server.clone(),
     };
     tokio::spawn(async move {
         if let Err(err) = proxy::serve_relay(relay_addr, relay_opts).await {

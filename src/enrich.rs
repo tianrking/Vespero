@@ -103,11 +103,7 @@ async fn apply_cache(state: &AppState, cache: &HashMap<String, CachedIpInfo>) {
                 changed = true;
             }
         }
-        if changed {
-            Some(nodes.clone())
-        } else {
-            None
-        }
+        if changed { Some(nodes.clone()) } else { None }
     };
     if let Some(nodes) = snapshot {
         let _ = save_nodes(&state.cfg, &nodes).await;

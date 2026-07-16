@@ -17,16 +17,16 @@ need curl
 need python3
 need openvpn
 
-DEFAULT_FILE="${VGL_DEFAULT_FILE:-/etc/default/vpngate-link}"
+DEFAULT_FILE="${VESPERO_DEFAULT_FILE:-/etc/default/vespero}"
 if [ -f "$DEFAULT_FILE" ]; then
   # shellcheck disable=SC1090
   set -a && . "$DEFAULT_FILE" && set +a
 fi
 
-CONTROL="${VGL_CONTROL:-127.0.0.1:18081}"
-RELAY="${VGL_RELAY:-127.0.0.1:19080}"
-TOKEN="${VGL_TOKEN:-}"
-SCAN_LIMIT="${VGL_SCAN_LIMIT:-20}"
+CONTROL="${VESPERO_CONTROL:-127.0.0.1:18081}"
+RELAY="${VESPERO_RELAY:-127.0.0.1:19080}"
+TOKEN="${VESPERO_TOKEN:-}"
+SCAN_LIMIT="${VESPERO_SCAN_LIMIT:-20}"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
@@ -46,7 +46,7 @@ api() {
   fi
 }
 
-echo "== VPNGate Link live check =="
+echo "== Véspero live check =="
 echo "control: http://$CONTROL"
 echo "relay:   socks5/http://$RELAY"
 
@@ -125,7 +125,7 @@ echo "== API exit IP check =="
 api GET /api/exit_ip | python3 -m json.tool
 
 echo "== watchdog failover check (opt-in) =="
-if [ "${VGL_CHECK_WATCHDOG:-off}" = "on" ]; then
+if [ "${VESPERO_CHECK_WATCHDOG:-off}" = "on" ]; then
   BEFORE_NODE="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("active_node_id") or "")' "$TMP_DIR/status.json")"
   BEFORE_IP="$EXIT_IP"
   pkill -x openvpn 2>/dev/null || true
@@ -149,7 +149,7 @@ if [ "${VGL_CHECK_WATCHDOG:-off}" = "on" ]; then
   fi
   echo "watchdog switched: $BEFORE_NODE -> $SWITCHED (exit IP changed)"
 else
-  echo "skipped (set VGL_CHECK_WATCHDOG=on to enable; disruptive — kills the active tunnel)"
+  echo "skipped (set VESPERO_CHECK_WATCHDOG=on to enable; disruptive — kills the active tunnel)"
 fi
 
 echo "live check passed"

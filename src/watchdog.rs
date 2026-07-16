@@ -15,7 +15,7 @@ use std::{future::Future, pin::Pin, time::Duration};
 use tracing::{info, warn};
 
 use crate::{
-    model::NodeStatus,
+    model::{NodeStatus, ProviderId},
     openvpn::{connect_node, stop_openvpn},
     selection, server,
     store::{AppState, save_nodes, unix_now},
@@ -36,8 +36,11 @@ pub async fn run_watchdog(state: AppState) {
     );
 
     loop {
-        let active_id = state.runtime.read().await.active_node_id.clone();
-        if active_id.is_none() {
+        let runtime = state.runtime.read().await.clone();
+        if runtime.active_egress.provider != ProviderId::Vpngate
+            || !runtime.egress_ready
+            || runtime.active_node_id.is_none()
+        {
             // No active tunnel — nothing to guard. Wait for a connect to flip
             // health true, or poll again after the probe interval.
             let _ = tokio::time::timeout(interval, rx.changed()).await;
@@ -69,6 +72,15 @@ pub async fn run_watchdog(state: AppState) {
         };
 
         if tunnel_down {
+            let runtime = state.runtime.read().await;
+            let still_active = runtime.active_egress.provider == ProviderId::Vpngate
+                && runtime.egress_ready
+                && runtime.active_node_id.is_some();
+            drop(runtime);
+            if !still_active {
+                fail_count = 0;
+                continue;
+            }
             warn!(target: "watchdog", "tunnel down — initiating failover");
             state
                 .log("WARNING", "watchdog", "tunnel down — failing over")

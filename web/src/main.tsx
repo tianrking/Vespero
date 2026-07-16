@@ -3,17 +3,21 @@ import { createRoot } from "react-dom/client";
 import {
   Activity,
   Ban,
+  Cable,
   CheckCircle2,
+  Compass,
   Gauge,
+  Globe2,
   Loader2,
+  MoonStar,
+  Navigation,
   Play,
   RefreshCw,
-  Router,
   Save,
   Search,
   Server,
-  Shield,
   SlidersHorizontal,
+  Sparkles,
   Star,
   Terminal,
   Wifi
@@ -23,6 +27,27 @@ import "./styles.css";
 type NodeStatus = "new" | "available" | "failed" | "active";
 type RouteMode = "auto" | "fixed_country" | "fixed_node" | "favorites";
 type RouteIpType = "all" | "residential" | "hosting";
+type ProviderId = "direct" | "vpngate" | "tor";
+
+type ActiveEgress = {
+  provider: ProviderId;
+  label: string;
+  country?: string;
+  node_id?: string;
+  since: number;
+};
+
+type ProviderDescriptor = {
+  id: ProviderId;
+  name: string;
+  kind: string;
+  description: string;
+  available: boolean;
+  unavailable_reason?: string;
+  supports_countries: boolean;
+  supports_nodes: boolean;
+  tcp_only: boolean;
+};
 
 type Diagnosis = {
   code: number;
@@ -62,6 +87,8 @@ type RuntimeStatus = {
   auth_enabled: boolean;
   last_diagnosis?: Diagnosis | null;
   relay_auth_enabled?: boolean;
+  active_egress: ActiveEgress;
+  egress_ready: boolean;
 };
 
 type Settings = {
@@ -103,8 +130,10 @@ const emptySettings: Settings = {
 };
 
 function App() {
-  const [token, setToken] = React.useState(localStorage.getItem("vgl_token") || "");
+  const [token, setToken] = React.useState(localStorage.getItem("vespero_token") || localStorage.getItem("vgl_token") || "");
   const [status, setStatus] = React.useState<RuntimeStatus | null>(null);
+  const [providers, setProviders] = React.useState<ProviderDescriptor[]>([]);
+  const [torCountry, setTorCountry] = React.useState("US");
   const [settings, setSettings] = React.useState<Settings>(emptySettings);
   const [nodes, setNodes] = React.useState<Node[]>([]);
   const [logs, setLogs] = React.useState<LogEntry[]>([]);
@@ -137,13 +166,15 @@ function App() {
   );
 
   const loadAll = React.useCallback(async () => {
-    const [statusData, nodesData, settingsData, logsData] = await Promise.all([
+    const [statusData, providerData, nodesData, settingsData, logsData] = await Promise.all([
       request<RuntimeStatus>("/api/status"),
+      request<{ providers: ProviderDescriptor[] }>("/api/providers"),
       request<{ nodes: Node[] }>("/api/nodes"),
       request<Settings>("/api/settings"),
       request<{ logs: LogEntry[] }>("/api/logs")
     ]);
     setStatus(statusData);
+    setProviders(providerData.providers);
     setNodes(nodesData.nodes);
     setSettings(settingsData);
     setLogs(logsData.logs.slice(-200).reverse());
@@ -170,8 +201,16 @@ function App() {
     }
   }
 
-  const favorites = new Set(settings.favorite_node_ids);
+  const favorites = React.useMemo(
+    () => new Set(settings.favorite_node_ids),
+    [settings.favorite_node_ids]
+  );
   const activeNode = nodes.find((node) => node.id === status?.active_node_id);
+  const activeEgress = status?.active_egress;
+  const providerById = React.useMemo(
+    () => new Map(providers.map((provider) => [provider.id, provider])),
+    [providers]
+  );
   const countryOptions = React.useMemo(
     () =>
       Array.from(
@@ -233,7 +272,7 @@ function App() {
   }, [countryFilter, favoriteFilter, favorites, filter, nodes, protoFilter, reachabilityFilter, sortMode, statusFilter]);
 
   function saveToken() {
-    localStorage.setItem("vgl_token", token);
+    localStorage.setItem("vespero_token", token);
     setNotice("Token saved");
     setAuthState("unknown");
     loadAll().catch((err) => {
@@ -269,6 +308,18 @@ function App() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ id })
       });
+      await loadAll();
+    });
+  }
+
+  async function selectEgress(provider: ProviderId, options: { node_id?: string; country?: string } = {}) {
+    await run(`egress:${provider}`, async () => {
+      await request("/api/egress/select", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ provider, ...options })
+      });
+      setNotice(`${provider === "direct" ? "Direct" : provider === "tor" ? "Tor" : "VPNGate"} egress selected`);
       await loadAll();
     });
   }
@@ -358,10 +409,10 @@ function App() {
     <div className="shell">
       <header className="topbar">
         <div className="brand">
-          <Shield size={24} />
+          <img src="/vespero-mark.svg" alt="" />
           <div>
-            <h1>VPNGate Link</h1>
-            <p>Dynamic exit orchestration for private relay servers</p>
+            <h1>Véspero</h1>
+            <p>Una luz. Todos los rumbos.</p>
           </div>
         </div>
         <div className="tokenBox">
@@ -374,8 +425,77 @@ function App() {
       </header>
 
       <main className="main">
+        <section className="hero">
+          <div className="heroCopy">
+            <span className="eyebrow"><Sparkles size={14} /> Egress control plane</span>
+            <h2>Keep the connection.<br /><em>Choose what lies beyond it.</em></h2>
+            <p>One stable HTTP/SOCKS5 endpoint. Every new connection follows the route you choose here.</p>
+          </div>
+          <div className="activeBeacon">
+            <div className="beacon"><Navigation size={28} /></div>
+            <span>Active egress</span>
+            <strong>{status?.egress_ready === false ? "Route unavailable" : activeEgress?.label || "Direct"}</strong>
+            <small>{status?.egress_ready === false ? status.last_message : activeEgress?.provider === "vpngate" ? activeNode?.remote_host : activeEgress?.provider === "tor" ? "Tor SOCKS upstream · TCP" : "Host network"}</small>
+          </div>
+        </section>
+
+        <section className="providerSection">
+          <div className="sectionTitle">
+            <div>
+              <span>01 / Choose a horizon</span>
+              <h2>Exit providers</h2>
+            </div>
+            <p>Provider type is always visible—an exit is a route, not a promise of anonymity.</p>
+          </div>
+          <div className="providerGrid">
+            <ProviderCard
+              icon={<Cable />}
+              name="Direct"
+              kind="LOCAL"
+              description="Leave through this machine's own network. Fast, predictable, and always available."
+              active={activeEgress?.provider === "direct" && status?.egress_ready !== false}
+              available
+              action="Use direct"
+              busy={Boolean(busy)}
+              onSelect={() => selectEgress("direct")}
+            />
+            <ProviderCard
+              icon={<Globe2 />}
+              name="VPNGate"
+              kind="COMMUNITY"
+              description="A public OpenVPN catalog with node testing, country filters, favorites, and failover."
+              active={activeEgress?.provider === "vpngate" && status?.egress_ready !== false}
+              available={providerById.get("vpngate")?.available ?? false}
+              unavailableReason={providerById.get("vpngate")?.unavailable_reason}
+              action="Choose best node"
+              busy={Boolean(busy)}
+              onSelect={autoConnect}
+            />
+            <ProviderCard
+              icon={<MoonStar />}
+              name="Tor"
+              kind="NETWORK · TCP"
+              description="One managed Tor client, exposed as a local SOCKS upstream with an optional exit country."
+              active={activeEgress?.provider === "tor" && status?.egress_ready !== false}
+              available={providerById.get("tor")?.available ?? false}
+              unavailableReason={providerById.get("tor")?.unavailable_reason}
+              action="Route through Tor"
+              busy={Boolean(busy)}
+              onSelect={() => selectEgress("tor", { country: torCountry || undefined })}
+            >
+              <label className="countryPicker">
+                <span>Exit country</span>
+                <select value={torCountry} onChange={(event) => setTorCountry(event.target.value)}>
+                  <option value="">Automatic</option>
+                  {TOR_COUNTRIES.map(([code, name]) => <option key={code} value={code}>{code} · {name}</option>)}
+                </select>
+              </label>
+            </ProviderCard>
+          </div>
+        </section>
+
         <section className="metrics">
-          <Metric icon={<Router />} label="Active Route" value={activeNode?.country_short || status?.active_node_id || "-"} hint={activeNode?.remote_host || "No tunnel selected"} />
+          <Metric icon={<Compass />} label="Provider" value={activeEgress?.provider?.toUpperCase() || "DIRECT"} hint={activeEgress?.label || "Host network"} />
           <Metric icon={<Wifi />} label="Relay" value={status?.relay_addr || "-"} hint={`${relayOk === null ? "Not checked" : relayOk ? "Listening" : "Down"}${status?.relay_auth_enabled ? " · auth on" : ""}`} />
           <Metric icon={<Server />} label="Routes" value={String(status?.node_count || nodes.length)} hint={`${summary.reachable} reachable, ${favorites.size} favorites`} />
           <Metric icon={<Gauge />} label="Exit IP" value={exitIp} hint={notice} />
@@ -398,7 +518,7 @@ function App() {
           <button disabled={Boolean(busy)} onClick={checkHealth}><Activity size={16} /> Health</button>
           <button disabled={Boolean(busy)} onClick={checkExitIp}><Wifi size={16} /> Exit IP</button>
           <button disabled={Boolean(busy)} onClick={resetFilters}><SlidersHorizontal size={16} /> Reset Filters</button>
-          <button className="danger" disabled={Boolean(busy)} onClick={disconnect}><Ban size={16} /> Disconnect</button>
+          <button className="danger" disabled={Boolean(busy)} onClick={disconnect}><Ban size={16} /> Fall back to direct</button>
           <div className="search">
             <Search size={16} />
             <input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Filter country, endpoint, protocol" />
@@ -462,7 +582,7 @@ function App() {
           <div className="panel routes">
             <div className="panelHead">
               <div>
-                <h2>Route Catalog</h2>
+                <h2>VPNGate catalog</h2>
                 <p>{filteredNodes.length} visible routes · {summary.tested} tested · {summary.failed} failed</p>
               </div>
               {busy && <span className="busy"><Loader2 size={15} /> {busy}</span>}
@@ -570,6 +690,64 @@ function App() {
         </section>
       </main>
     </div>
+  );
+}
+
+const TOR_COUNTRIES: Array<[string, string]> = [
+  ["US", "United States"],
+  ["CA", "Canada"],
+  ["GB", "United Kingdom"],
+  ["DE", "Germany"],
+  ["FR", "France"],
+  ["NL", "Netherlands"],
+  ["SE", "Sweden"],
+  ["CH", "Switzerland"],
+  ["ES", "Spain"],
+  ["JP", "Japan"],
+  ["SG", "Singapore"],
+  ["AU", "Australia"]
+];
+
+function ProviderCard({
+  icon,
+  name,
+  kind,
+  description,
+  active,
+  available,
+  unavailableReason,
+  action,
+  busy,
+  onSelect,
+  children
+}: {
+  icon: React.ReactNode;
+  name: string;
+  kind: string;
+  description: string;
+  active: boolean;
+  available: boolean;
+  unavailableReason?: string;
+  action: string;
+  busy: boolean;
+  onSelect: () => void;
+  children?: React.ReactNode;
+}) {
+  return (
+    <article className={`providerCard ${active ? "active" : ""} ${available ? "" : "unavailable"}`}>
+      <div className="providerTop">
+        <div className="providerIcon">{icon}</div>
+        <span className="providerKind">{kind}</span>
+        {active ? <span className="activeFlag"><span /> ACTIVE</span> : null}
+      </div>
+      <h3>{name}</h3>
+      <p>{description}</p>
+      {children}
+      {!available && unavailableReason ? <small className="providerError">{unavailableReason}</small> : null}
+      <button className={active ? "providerAction active" : "providerAction"} disabled={busy || !available || active} onClick={onSelect}>
+        {active ? "Current route" : action} <Navigation size={15} />
+      </button>
+    </article>
   );
 }
 

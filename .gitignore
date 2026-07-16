@@ -6,6 +6,8 @@
 /web/dist/
 /web/tsconfig.tsbuildinfo
 /web/.vite/
+/output/
+/.playwright-cli/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
@@ -14,6 +16,8 @@ pnpm-debug.log*
 # Local runtime data
 /gateway_data/
 /vpngate-link-data/
+/vespero_data/
+/vespero-data/
 /data/
 /configs/
 /nodes.json
@@ -25,6 +29,7 @@ pnpm-debug.log*
 /.env
 /.env.*
 /vpngate-link.env
+/vespero.env
 *.local
 
 # Release artifacts

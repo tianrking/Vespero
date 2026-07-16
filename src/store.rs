@@ -4,8 +4,10 @@ use tokio::sync::{Mutex, RwLock, watch};
 
 use crate::{
     config::Config,
+    egress::{EgressRoute, SharedEgressRoute},
     model::{GatewaySettings, LogEntry, Node, RuntimeStatus},
     openvpn::OpenVpnRuntime,
+    tor::TorRuntime,
 };
 
 #[derive(Clone)]
@@ -16,6 +18,8 @@ pub struct AppState {
     pub settings: Arc<RwLock<GatewaySettings>>,
     pub logs: Arc<RwLock<Vec<LogEntry>>>,
     pub openvpn: Arc<Mutex<OpenVpnRuntime>>,
+    pub tor: Arc<Mutex<TorRuntime>>,
+    pub egress_route: SharedEgressRoute,
     /// P0-3: serializes connect/disconnect so two concurrent connects cannot
     /// fight over the single tun device.
     pub connect_lock: Arc<Mutex<()>>,
@@ -34,7 +38,7 @@ impl AppState {
         let mut runtime = RuntimeStatus::new(relay_addr, control_addr, auth_enabled);
         runtime.relay_auth_enabled = cfg.relay_user.is_some() && cfg.relay_pass.is_some();
         let tun_pool = Arc::new(std::sync::Mutex::new(
-            (0..6).map(|i| format!("vglp{i}")).collect::<Vec<_>>(),
+            (0..6).map(|i| format!("vesp{i}")).collect::<Vec<_>>(),
         ));
         Self {
             cfg: Arc::new(cfg),
@@ -43,6 +47,8 @@ impl AppState {
             settings: Arc::new(RwLock::new(GatewaySettings::default())),
             logs: Arc::new(RwLock::new(Vec::new())),
             openvpn: Arc::new(Mutex::new(OpenVpnRuntime::default())),
+            tor: Arc::new(Mutex::new(TorRuntime::default())),
+            egress_route: Arc::new(RwLock::new(EgressRoute::Direct)),
             connect_lock: Arc::new(Mutex::new(())),
             tunnel_health_tx: watch::channel(false).0,
             tun_pool,

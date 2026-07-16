@@ -37,7 +37,7 @@ pub fn diagnose_local_obstructions(relay_addr: SocketAddr) -> Option<Diagnosis> 
             tag: "ERR_PORT_IN_USE".into(),
             message: format!("本地中继端口 {} 已被占用", relay_addr.port()),
             hint: format!(
-                "其他进程已占用 {}。用 `lsof -i :{}` 检查占用,或修改 VGL_RELAY。",
+                "其他进程已占用 {}。用 `lsof -i :{}` 检查占用,或修改 VESPERO_RELAY。",
                 relay_addr.port(),
                 relay_addr.port()
             ),
@@ -69,7 +69,7 @@ pub fn diagnose_api_failure(err: &anyhow::Error) -> Diagnosis {
             1007,
             "ERR_API_DOMAIN_BLOCKED",
             "解析 VPNGate API 域名失败".into(),
-            "其他域名解析正常时,通常是该官方域名遭 DNS 污染或防火墙拦截。可配置 VGL_UPSTREAM_PROXY 经上游代理拉取。".into(),
+            "其他域名解析正常时,通常是该官方域名遭 DNS 污染或防火墙拦截。可配置 VESPERO_UPSTREAM_PROXY 经上游代理拉取。".into(),
         )
     } else if lower.contains("timeout") || lower.contains("timed out") {
         (
@@ -84,14 +84,14 @@ pub fn diagnose_api_failure(err: &anyhow::Error) -> Diagnosis {
             1010,
             "ERR_API_EMPTY",
             "VPNGate 目录返回为空".into(),
-            "上游目录暂时无可用节点,稍后重试,或经 VGL_UPSTREAM_PROXY 重试。".into(),
+            "上游目录暂时无可用节点,稍后重试,或经 VESPERO_UPSTREAM_PROXY 重试。".into(),
         )
     } else {
         (
             1009,
             "ERR_API_FETCH_FAILED",
             "拉取 VPNGate 目录失败".into(),
-            "检查 VPS 出网、DNS,或配置 VGL_UPSTREAM_PROXY。".into(),
+            "检查 VPS 出网、DNS,或配置 VESPERO_UPSTREAM_PROXY。".into(),
         )
     };
     Diagnosis {

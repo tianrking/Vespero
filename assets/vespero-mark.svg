@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
+  <title id="title">Véspero</title>
+  <desc id="desc">An evening star whose lower ray becomes a route.</desc>
+  <path fill="#08273a" d="M128 16c6 57 19 94 82 108-58 8-70 26-106 114 10-82-5-101-77-110 72-10 91-28 101-112Z"/>
+  <path fill="none" stroke="#55d8c1" stroke-linecap="round" stroke-width="5" d="M104 226c27-42 34-73 24-98"/>
+  <path fill="#55d8c1" d="M128 84c4 25 16 38 43 44-27 5-39 18-43 45-5-27-17-40-44-45 27-6 39-19 44-44Z"/>
+  <path fill="#ef785d" d="M179 70c2 10 7 16 18 18-11 2-16 8-18 19-2-11-7-17-18-19 11-2 16-8 18-18Z"/>
+</svg>

@@ -11,23 +11,23 @@ if ! command -v apt-get >/dev/null 2>&1; then
   exit 1
 fi
 
-REPO="${VGL_REPO:-tianrking/vpngate-link}"
-VERSION="${VGL_VERSION:-latest}"
+REPO="${VESPERO_REPO:-tianrking/Vespero}"
+VERSION="${VESPERO_VERSION:-latest}"
 ARCH="$(dpkg --print-architecture)"
 case "$ARCH" in
   amd64|arm64) ;;
   *) echo "Unsupported architecture: $ARCH"; exit 1 ;;
 esac
 
-if [ -n "${VGL_DEB_URL:-}" ]; then
-  DEB_URL="$VGL_DEB_URL"
+if [ -n "${VESPERO_DEB_URL:-}" ]; then
+  DEB_URL="$VESPERO_DEB_URL"
 elif [ "$VERSION" = "latest" ]; then
-  DEB_URL="https://github.com/${REPO}/releases/latest/download/vpngate-link_${ARCH}.deb"
+  DEB_URL="https://github.com/${REPO}/releases/latest/download/vespero_${ARCH}.deb"
 else
-  DEB_URL="https://github.com/${REPO}/releases/download/${VERSION}/vpngate-link_${ARCH}.deb"
+  DEB_URL="https://github.com/${REPO}/releases/download/${VERSION}/vespero_${ARCH}.deb"
 fi
 
-TMP_DEB="$(mktemp /tmp/vpngate-link.XXXXXX.deb)"
+TMP_DEB="$(mktemp /tmp/vespero.XXXXXX.deb)"
 cleanup() { rm -f "$TMP_DEB"; }
 trap cleanup EXIT
 
@@ -39,9 +39,9 @@ curl -fL "$DEB_URL" -o "$TMP_DEB"
 
 apt-get install -y "$TMP_DEB"
 
-TOKEN="$(grep '^VGL_TOKEN=' /etc/default/vpngate-link 2>/dev/null | cut -d= -f2- || true)"
+TOKEN="$(grep '^VESPERO_TOKEN=' /etc/default/vespero 2>/dev/null | cut -d= -f2- || true)"
 echo
-echo "Installed VPNGate Link."
+echo "Installed Véspero."
 echo "Control UI: http://127.0.0.1:18081"
 echo "Relay:      socks5/http://127.0.0.1:19080"
 if [ -n "$TOKEN" ]; then

@@ -10,7 +10,10 @@
 //! On non-Linux hosts there is no `SO_BINDTODEVICE`, so we fall back to the
 //! system resolver (matching the relay's existing platform behavior).
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
+use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
+
+#[cfg(any(target_os = "linux", test))]
+use std::net::{Ipv4Addr, Ipv6Addr};
 
 use anyhow::{Context, bail};
 use tracing::warn;
@@ -35,7 +38,7 @@ pub fn resolve_target(
                 Ok(_) => warn!("dns-over-tun: no records for {host}; falling back"),
                 Err(err) => warn!("dns-over-tun failed for {host}: {err}; falling back"),
             },
-            Err(_) => warn!("invalid VGL_DNS_SERVER '{dns_server}'; falling back"),
+            Err(_) => warn!("invalid VESPERO_DNS_SERVER '{dns_server}'; falling back"),
         }
     }
 
@@ -109,9 +112,12 @@ fn query_once(
     parse_answers(&buf[..len], qtype)
 }
 
+#[cfg(any(target_os = "linux", test))]
 const QTYPE_A: u16 = 1;
+#[cfg(any(target_os = "linux", test))]
 const QTYPE_AAAA: u16 = 28;
 
+#[cfg(any(target_os = "linux", test))]
 fn build_query(host: &str, qtype: u16) -> Vec<u8> {
     // Fixed transaction id; this is a one-shot lookup, not correlated across
     // many concurrent queries, so a constant is fine and keeps it deterministic.
@@ -132,6 +138,7 @@ fn build_query(host: &str, qtype: u16) -> Vec<u8> {
     buf
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn parse_answers(msg: &[u8], wanted_qtype: u16) -> anyhow::Result<Vec<IpAddr>> {
     let qdcount = u16::from_be_bytes([msg[4], msg[5]]) as usize;
     let ancount = u16::from_be_bytes([msg[6], msg[7]]) as usize;
@@ -181,6 +188,7 @@ fn parse_answers(msg: &[u8], wanted_qtype: u16) -> anyhow::Result<Vec<IpAddr>> {
 
 /// Advance past a (possibly compressed) DNS name, returning the offset just
 /// past the terminating root label or pointer.
+#[cfg(any(target_os = "linux", test))]
 fn skip_name(msg: &[u8], mut offset: usize) -> anyhow::Result<usize> {
     let mut jumps = 0u32;
     loop {

@@ -1,545 +1,186 @@
-# VPNGate Link
+<div align="center">
+  <img src="assets/vespero-mark.svg" width="116" alt="Véspero logo">
+  <h1>Véspero</h1>
+  <p><em>Una luz. Todos los rumbos.</em><br>One light. Every direction.</p>
+  <p><strong>A self-hosted, pluggable egress controller behind one stable proxy endpoint.</strong></p>
+  <p><a href="README.zh-CN.md">简体中文</a></p>
+</div>
 
-<p>
-  <a href="README.zh-CN.md">简体中文</a> |
-  <strong>English</strong>
-</p>
+> The connection stays. The horizon changes.
 
-<p>
-  <img alt="Rust" src="https://img.shields.io/badge/Rust-2024-f74c00?style=flat-square&logo=rust&logoColor=white">
-  <img alt="React" src="https://img.shields.io/badge/React-19-149eca?style=flat-square&logo=react&logoColor=white">
-  <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-5-3178c6?style=flat-square&logo=typescript&logoColor=white">
-  <img alt="Vite" src="https://img.shields.io/badge/Vite-8-646cff?style=flat-square&logo=vite&logoColor=white">
-  <img alt="OpenVPN" src="https://img.shields.io/badge/OpenVPN-link-ea7e20?style=flat-square&logo=openvpn&logoColor=white">
-  <img alt="Ubuntu Server" src="https://img.shields.io/badge/Ubuntu_Server-production-e95420?style=flat-square&logo=ubuntu&logoColor=white">
-  <img alt="Other platforms" src="https://img.shields.io/badge/Other_platforms-experimental-6b7280?style=flat-square">
-</p>
+Véspero gives sing-box, Mihomo, Hysteria2, mieru, browsers, and agents one local HTTP/SOCKS5 address. From its web console or API, you decide where **new connections** leave: the host network, a VPNGate tunnel, or a country-constrained Tor circuit.
 
-VPNGate Link is a server-side link manager for VPNGate public relay nodes. It lets an Ubuntu VPS expose a local HTTP/SOCKS5 relay, connect that relay to a selected VPNGate OpenVPN tunnel, and then use that local relay as the upstream/front proxy for mieru, hysteria2, sing-box, or other private proxy stacks.
+It is an egress control plane—not an anonymity claim, not another client protocol, and not a full Tor implementation.
+
+## The shape of it
 
 ```text
-Local client -> mieru / hysteria2 -> VPS -> 127.0.0.1:19080 -> vgl0 -> VPNGate exit -> Internet
+unchanged client
+      │
+      ▼
+sing-box / Mihomo / Hysteria2 / browser / agent
+      │  HTTP or SOCKS5
+      ▼
+127.0.0.1:19080  ── Véspero relay ──┬── Direct
+                                    ├── VPNGate · OpenVPN tunnel
+                                    └── Tor · local SOCKS client
+                                             ▲
+                              web console / API selects the route
 ```
 
-<table>
-  <tr>
-    <td><strong>Backend</strong><br>Rust, Axum, Tokio</td>
-    <td><strong>Console</strong><br>React, Vite, TypeScript</td>
-    <td><strong>VPNGate link</strong><br>OpenVPN + VPNGate public relay list</td>
-  </tr>
-  <tr>
-    <td><strong>Relay</strong><br>HTTP proxy + SOCKS5 proxy</td>
-    <td><strong>Ubuntu Server</strong><br>primary production target</td>
-    <td><strong>Other platforms</strong><br>experimental packages</td>
-  </tr>
-</table>
+The relay address never changes. A route switch applies to new TCP connections; established connections are allowed to finish on the route they started with.
 
-<table>
-  <tr>
-    <td><strong>For users</strong><br>Install the deb package, open the web console, choose a VPNGate server, and use <code>127.0.0.1:19080</code>.</td>
-    <td><strong>For developers</strong><br>Run Rust + React locally, deploy to Ubuntu Server, or build release artifacts.</td>
-  </tr>
-  <tr>
-    <td><strong>Proxy integration</strong><br>Use the local relay as the upstream/front proxy for mieru, hysteria2, sing-box, or similar stacks.</td>
-    <td><strong>Release flow</strong><br>GitHub Actions builds Ubuntu deb packages first, plus experimental Windows Server x64 zip artifacts.</td>
-  </tr>
-</table>
+## Providers today
 
-## Contents
+| Provider | Type shown in UI | Selection | Implementation |
+| --- | --- | --- | --- |
+| Direct | `LOCAL` | one click | Host network, no extra upstream |
+| VPNGate | `COMMUNITY` | node, country, favorites, automatic policy | Managed OpenVPN process + interface-bound relay sockets |
+| Tor | `NETWORK · TCP` | automatic or ISO country code | One managed local Tor client + SOCKS5 chaining |
 
-- [For Users](#for-users)
-- [How It Works](#how-it-works)
-- [Feature Checklist](#feature-checklist)
-- [Use as mieru / hysteria2 Upstream](#use-as-mieru--hysteria2-upstream)
-- [For Developers](#for-developers)
-- [Windows Server](#windows-server)
-- [CI and Releases](#ci-and-releases)
-- [Configuration](#configuration)
-- [API Testing](#api-testing)
-- [References](#references)
+Providers converge on a small internal route model: `Direct`, `Interface`, or `SOCKS5 upstream`. That boundary is where future providers belong; the public relay and client configurations do not need to change.
 
-## For Users
+## What is already real
 
-This is the normal path when you only want to install the server, open the web console, choose a VPNGate exit server, and start using the local relay.
+- A fixed HTTP and SOCKS5 TCP relay, with optional authentication and a connection limit.
+- Runtime switching among Direct, VPNGate, and Tor.
+- A web control plane with explicit provider identities, active-route state, country selection, health checks, and event logs.
+- A provider API suitable for scripts and agents.
+- VPNGate catalog refresh, TCP/deep probes, favorites, country/IP-type policy, blacklist TTL, watchdog failover, and tunnel-bound DNS.
+- Linux packages, systemd service files, Windows packaging, and legacy `VGL_*` configuration compatibility.
 
-Production use is designed around Ubuntu Server. Other operating systems may build or run selected parts of the project, but they are treated as experimental.
+## Quick start from source
 
-### 1. Install from a deb package
+Linux is the complete target because VPNGate isolation uses `SO_BINDTODEVICE` and policy routing. Direct and Tor also work on Windows.
 
-Download the matching package from GitHub Releases:
-
-```text
-vpngate-link_amd64.deb
-vpngate-link_arm64.deb
-```
-
-Release page:
-
-```text
-https://github.com/tianrking/vpngate-link/releases
-```
-
-Or install the latest Ubuntu package directly:
+Prerequisites: Rust, Node.js 22+, OpenVPN, and Tor.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/tianrking/vpngate-link/main/scripts/install-release.sh | sudo bash
+git clone https://github.com/tianrking/Vespero.git
+cd Vespero
+sudo bash scripts/install.sh
 ```
 
-Install it on Ubuntu Server:
+Then keep the control plane private and open it through SSH:
 
 ```bash
-sudo apt-get update
-sudo apt-get install -y ./vpngate-link_amd64.deb
+ssh -L 18081:127.0.0.1:18081 root@YOUR_VPS
 ```
 
-The package installs:
+- Console: `http://127.0.0.1:18081`
+- Stable relay: `socks5://127.0.0.1:19080` or `http://127.0.0.1:19080`
+- Config: `/etc/default/vespero`
+- Service: `vespero.service`
 
-- Backend binary: `/opt/vpngate-link/vpngate-link`
-- React console: `/opt/vpngate-link/web`
-- Config file: `/etc/default/vpngate-link`
-- systemd service: `vpngate-link.service`
-- Local control UI: `127.0.0.1:18081`
-- Local HTTP/SOCKS5 relay: `127.0.0.1:19080`
+The installer prints a generated control token. Do not expose the control port or an unauthenticated relay directly to the Internet.
 
-Check the service:
+## Put it behind sing-box or Mihomo
 
-```bash
-sudo systemctl status vpngate-link --no-pager -l
-sudo journalctl -u vpngate-link -e --no-pager
-```
-
-### 2. Open the web console
-
-The control UI only listens on localhost by default. From your laptop:
-
-```bash
-ssh -L 18081:127.0.0.1:18081 root@VPS_IP
-```
-
-Then open:
-
-```text
-http://127.0.0.1:18081
-```
-
-Find the generated token:
-
-```bash
-sudo grep '^VGL_TOKEN=' /etc/default/vpngate-link
-```
-
-### 3. Choose an exit server
-
-In the web console:
-
-1. Refresh the node list.
-2. Filter by country, protocol, status, favorites, reachability, latency, speed, load, or score.
-3. Click **Scan Visible** to run real TCP reachability tests for the currently filtered nodes.
-4. Use **Reset Filters** when you want to return to the full catalog.
-5. Pick a reachable server and click connect. The backend starts OpenVPN and only marks the node active after the tunnel is ready.
-6. Check the exit IP in the console.
-7. Use `127.0.0.1:19080` as the upstream HTTP/SOCKS5 relay for your local relay service.
-
-Once connected, the VPS exposes:
-
-```text
-SOCKS5: 127.0.0.1:19080
-HTTP:   127.0.0.1:19080
-```
-
-Your private protocol server on the same VPS can then forward outbound traffic to this relay.
-
-## How It Works
-
-VPNGate Link does not run or own the public VPN servers. The server catalog comes from the VPNGate Academic Experiment Project, which publishes a public list of volunteer-operated VPN relay servers.
-
-The backend fetches:
-
-```text
-https://www.vpngate.net/api/iphone/
-```
-
-That endpoint returns a CSV-style catalog. Each row contains metadata such as country, score, ping, speed, IP/hostname, OpenVPN support fields, and a base64-encoded OpenVPN configuration. VPNGate Link parses the catalog, stores the nodes locally, and lets you choose one in the web console.
-
-When you connect:
-
-1. The selected VPNGate OpenVPN config is decoded and written into the data directory.
-2. OpenVPN is started with a fixed tun device, default `vgl0`.
-3. The local relay keeps listening on `127.0.0.1:19080`.
-4. On Linux, outbound sockets from the relay are bound to the tun device with `SO_BINDTODEVICE`.
-5. Your mieru/hysteria2/sing-box service can use `127.0.0.1:19080` as its upstream proxy.
-
-Ubuntu Server is the production target because it provides the Linux networking controls needed for per-relay tunnel binding.
-
-## Feature Checklist
-
-| Area | Status | Notes |
-| --- | --- | --- |
-| Ubuntu Server deb package | Production | Installs backend, React console, config, systemd service, and token generation. |
-| Web console | Implemented | Token status, node refresh, multidimensional filters, reset filters, batch reachability scanning, connect, disconnect, favorites, settings, logs, health, and exit IP checks. |
-| VPNGate catalog | Implemented | Fetches and parses the public VPNGate CSV/OpenVPN catalog from `VGL_CATALOG_URL`. |
-| OpenVPN management | Implemented | Decodes selected node config, starts OpenVPN, waits for readiness, and stores runtime state. |
-| Local relay | Implemented | One local port supports SOCKS5 and HTTP proxy traffic on `127.0.0.1:19080`, with optional auth. |
-| Linux tunnel binding | Implemented | Relay outbound sockets bind to the tun device with `SO_BINDTODEVICE`. |
-| Tunnel failover watchdog | Implemented | Detects OpenVPN exit and probes the exit IP; auto-switches to a healthy node and blacklists the dead one. |
-| Concurrent node probing | Implemented | TCP nodes via `connect()`, UDP nodes via a brief throwaway OpenVPN handshake, fanned out concurrently. |
-| Relay authentication | Implemented | Optional SOCKS5 user/pass (RFC 1929) and HTTP Basic, constant-time compared. |
-| DNS-over-tunnel | Implemented | Hostnames are resolved through a tunnel-bound DNS query to avoid DNS leaks. |
-| Geo/ASN enrichment | Implemented | Node IPs enriched via `ip-api.com`, with a residential/hosting routing filter. |
-| Catalog upstream proxy | Implemented | Fetch via `VGL_UPSTREAM_PROXY` when `vpngate.net` is blocked or polluted. |
-| Structured diagnostics | Implemented | Categorized, hint-bearing error codes surfaced in the console, plus DNS self-heal. |
-| mieru / hysteria2 integration | Documented | Example upstream configs are provided in `examples/`. |
-| API token auth | Implemented | `Authorization: Bearer <token>` and `x-vgl-token` are supported. |
-| CI release artifacts | Implemented | Builds Ubuntu amd64/arm64 deb packages and experimental Windows x64 zip. |
-| Windows Server | Experimental | Runs backend and console, but strict tun-device outbound binding is not guaranteed. |
-
-## Use as mieru / hysteria2 Upstream
-
-The recommended deployment shape:
-
-```text
-User device
-  -> private protocol client
-  -> VPS private protocol server
-  -> VPNGate Link local relay 127.0.0.1:19080
-  -> selected VPNGate exit
-  -> target site
-```
-
-Example configs are in:
-
-- [examples/mita-upstream.json](examples/mita-upstream.json)
-- [examples/hysteria2-outbounds.yaml](examples/hysteria2-outbounds.yaml)
-
-Minimal mieru-style upstream example:
+sing-box outbound:
 
 ```json
 {
-  "egress": {
-    "proxies": [
-      {
-        "name": "edge-relay",
-        "protocol": "SOCKS5_PROXY_PROTOCOL",
-        "host": "127.0.0.1",
-        "port": 19080
-      }
-    ],
-    "rules": [
-      {
-        "ipRanges": ["*"],
-        "domainNames": ["*"],
-        "action": "PROXY",
-        "proxyNames": ["edge-relay"]
-      }
-    ]
-  }
+  "type": "socks",
+  "tag": "vespero",
+  "server": "127.0.0.1",
+  "server_port": 19080
 }
 ```
 
-## For Developers
+Mihomo proxy:
 
-Use this path when you want to build, modify, deploy, or publish the project.
+```yaml
+proxies:
+  - name: vespero
+    type: socks5
+    server: 127.0.0.1
+    port: 19080
+```
 
-### Local development
+Your downstream client continues connecting to sing-box or Mihomo exactly as before. Only the server-side upstream changes.
 
-Backend:
+## Control it by API
+
+All protected calls accept `Authorization: Bearer <token>`.
 
 ```bash
-cargo fmt -- --check
-cargo check
-cargo test
-cargo run
+# Discover providers and whether their local binaries are available
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:18081/api/providers
+
+# Direct
+curl -X POST -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"provider":"direct"}' \
+  http://127.0.0.1:18081/api/egress/select
+
+# Tor, requesting a German exit
+curl -X POST -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"provider":"tor","country":"DE"}' \
+  http://127.0.0.1:18081/api/egress/select
+
+# VPNGate, after choosing an id from /api/nodes
+curl -X POST -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"provider":"vpngate","node_id":"NODE_ID"}' \
+  http://127.0.0.1:18081/api/egress/select
 ```
 
-Frontend:
-
-```bash
-cd web
-npm install
-npm run dev
-```
-
-Production frontend build:
-
-```bash
-cd web
-npm run build
-```
-
-Run backend with explicit paths:
-
-```bash
-VGL_CONTROL=127.0.0.1:18081 \
-VGL_RELAY=127.0.0.1:19080 \
-VGL_DATA_DIR=/tmp/vpngate-link-data \
-VGL_WEB_DIR="$PWD/web/dist" \
-VGL_TOKEN=dev-token \
-cargo run
-```
-
-Local macOS or Windows development can verify the API, catalog parsing, React build, and relay listener. A real exit-IP switch requires Ubuntu/Linux with OpenVPN, `/dev/net/tun`, and policy routing.
-
-### Live Ubuntu verification
-
-After installing on an Ubuntu VPS, run this from a cloned source checkout:
-
-```bash
-sudo scripts/live-ubuntu-check.sh
-```
-
-Or run it directly from GitHub:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/tianrking/vpngate-link/main/scripts/live-ubuntu-check.sh | sudo bash
-```
-
-The live check performs the production path end to end:
-
-1. Reads `/etc/default/vpngate-link`.
-2. Calls the local control API.
-3. Refreshes the VPNGate catalog.
-4. Scans TCP candidates with `/api/test_nodes`.
-5. Connects the first reachable node with `/api/connect`.
-6. Reads the public IP through `socks5h://127.0.0.1:19080`.
-7. Fails if the relay exit IP is still the same as the direct VPS IP.
-
-### Deploy from source on an Ubuntu server
-
-On an Ubuntu VPS:
-
-```bash
-sudo bash install.sh
-```
-
-Required server capabilities:
-
-- `/dev/net/tun`
-- OpenVPN
-- iproute2
-- iptables
-- systemd
-
-If the VPS is LXC/OpenVZ, enable TUN/TAP from the provider panel.
-
-### Build a deb package
-
-On Debian/Ubuntu:
-
-```bash
-sudo apt-get update
-sudo apt-get install -y build-essential dpkg-dev curl ca-certificates npm openvpn iproute2 iptables
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-source "$HOME/.cargo/env"
-bash scripts/package-deb.sh
-```
-
-Outputs:
-
-```text
-target/deb/vpngate-link_0.0.1_amd64.deb
-target/deb/vpngate-link_amd64.deb
-```
-
-The fixed-name package, such as `vpngate-link_amd64.deb`, is intended for GitHub Release assets and one-line installers.
-
-### One-line release installer
-
-After publishing deb assets to GitHub Releases:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/tianrking/vpngate-link/main/scripts/install-release.sh | sudo bash
-```
-
-Install a specific version:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/tianrking/vpngate-link/main/scripts/install-release.sh | sudo VGL_VERSION=v0.0.1 bash
-```
-
-Or install from your own deb URL:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/tianrking/vpngate-link/main/scripts/install-release.sh | sudo VGL_DEB_URL=https://example.com/vpngate-link_amd64.deb bash
-```
-
-## Windows Server
-
-Windows Server support is experimental. It can run the backend, the web console, OpenVPN control, and the local HTTP/SOCKS5 relay, but Ubuntu Server remains the production target.
-
-Build:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts/package-windows.ps1 -Arch x64
-```
-
-Output:
-
-```text
-target/windows/vpngate-link-windows-x64.zip
-```
-
-Run after extracting on Windows Server:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\run.ps1
-```
-
-Install startup task from an Administrator PowerShell:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\install-startup-task.ps1
-```
-
-Windows requires OpenVPN to be installed. If `openvpn.exe` is not in `PATH`, edit `vpngate-link.env`:
-
-```text
-OPENVPN_CMD=C:\Program Files\OpenVPN\bin\openvpn.exe
-```
-
-Important limitation: Windows does not provide a direct equivalent of Linux `SO_BINDTODEVICE`. The Windows package can run the console and relay, but it cannot guarantee that relay outbound sockets are strictly bound to a specific tun device. Use Ubuntu Server for production-grade per-relay tunnel isolation.
-
-## CI and Releases
-
-GitHub Actions workflow:
-
-```text
-.github/workflows/deb.yml
-```
-
-It runs:
-
-- Rust and React quality checks on Ubuntu 22.04 and 24.04
-- amd64 deb build on `ubuntu-22.04`
-- arm64 deb build on `ubuntu-22.04-arm`
-- deb install tests inside Ubuntu 22.04, 24.04, and 26.04 containers
-- experimental Windows Server 2022 and 2025 build and smoke tests
-- automatic release upload on `v*` tags
-
-Publish a release:
-
-```bash
-git tag v0.0.2
-git push origin v0.0.2
-```
-
-Release assets:
-
-```text
-vpngate-link_amd64.deb
-vpngate-link_arm64.deb
-vpngate-link_0.0.1_amd64.deb
-vpngate-link_0.0.1_arm64.deb
-vpngate-link-windows-x64.zip
-```
+The earlier `/api/connect`, `/api/autoconnect`, and `/api/disconnect` endpoints remain compatible. Disconnect now means an explicit fallback to Direct, so the stable relay stays useful. Provider transitions themselves are fail-closed: new connections are rejected rather than leaking through Direct while the chosen route is unavailable.
 
 ## Configuration
 
-Default Linux config file:
+The important defaults are intentionally local:
 
-```text
-/etc/default/vpngate-link
-```
-
-Common environment variables:
-
-```bash
-VGL_CONTROL=127.0.0.1:18081
-VGL_RELAY=127.0.0.1:19080
-VGL_TUN=vgl0
-VGL_DATA_DIR=/opt/vpngate-link/data
-VGL_WEB_DIR=/opt/vpngate-link/web
-VGL_TOKEN=change-this-token
-VGL_REFRESH_SECONDS=1260
-VGL_CONNECT_TIMEOUT_SECONDS=35
-VGL_MAX_NODES=300
-VGL_CATALOG_URL=https://www.vpngate.net/api/iphone/
-OPENVPN_CMD=openvpn
-OPENVPN_AUTH_USER=vpn
-OPENVPN_AUTH_PASS=vpn
-# Relay auth (leave empty to disable), concurrency, and failover tuning:
-VGL_RELAY_USER=
-VGL_RELAY_PASS=
-VGL_RELAY_MAX_CONNECTIONS=256
-VGL_UPSTREAM_PROXY=
-VGL_HEALTH_INTERVAL_SECONDS=30
-VGL_HEALTH_FAIL_THRESHOLD=2
-VGL_BLACKLIST_TTL_SECONDS=1800
-VGL_DNS_OVER_TUN=on
-VGL_DNS_SERVER=1.1.1.1
-VGL_DEEP_PROBE=on
-VGL_PROBE_CONCURRENCY=6
-VGL_PROBE_TIMEOUT_SECONDS=8
-VGL_ENRICH_ENABLED=on
-```
-
-## API Testing
-
-Control API surface:
-
-| Method | Path | Purpose |
+| Variable | Default | Purpose |
 | --- | --- | --- |
-| `GET` | `/api/status` | Runtime status, active node, relay/control address, auth state. |
-| `GET` | `/api/nodes` | Current VPNGate node catalog cached by the server. |
-| `GET` | `/api/logs` | In-memory service logs. |
-| `GET` | `/api/health` | Relay and tunnel health snapshot. |
-| `GET` | `/api/exit_ip` | Checks the public IP through the local relay. |
-| `GET` | `/api/settings` | Current routing and selection settings. |
-| `POST` | `/api/settings` | Update routing and selection settings. |
-| `POST` | `/api/favorite` | Toggle a node in the favorite list with `{"id":"NODE_ID"}`. |
-| `POST` | `/api/test_node` | TCP reachability test for a node with `{"id":"NODE_ID"}`. |
-| `POST` | `/api/test_nodes` | Batch TCP reachability scan with `{"ids":["NODE_ID"]}`; capped at 200 ids per request. |
-| `POST` | `/api/refresh` | Refresh the VPNGate catalog. |
-| `POST` | `/api/autoconnect` | Select and connect using current settings. |
-| `POST` | `/api/connect` | Connect a specific node with `{"id":"NODE_ID"}`. |
-| `POST` | `/api/disconnect` | Stop the current OpenVPN session. |
+| `VESPERO_CONTROL` | `127.0.0.1:18081` | Web/API listener |
+| `VESPERO_RELAY` | `127.0.0.1:19080` | Stable HTTP/SOCKS5 listener |
+| `VESPERO_TOKEN` | generated by installer | Control-plane bearer token |
+| `VESPERO_TUN` | `vespero0` | VPNGate OpenVPN interface |
+| `VESPERO_TOR_CMD` | `tor` | Tor executable |
+| `VESPERO_TOR_SOCKS` | `127.0.0.1:19050` | Managed Tor client's local SOCKS port |
+| `VESPERO_RELAY_USER` / `VESPERO_RELAY_PASS` | empty | Optional relay authentication |
 
-With token:
+See [`packaging/default.env`](packaging/default.env) for the complete set. New `VESPERO_*` variables take precedence; existing `VGL_*` deployments continue to work during migration.
 
-```bash
-TOKEN="$(sudo grep '^VGL_TOKEN=' /etc/default/vpngate-link | cut -d= -f2-)"
-curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:18081/api/status
-curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:18081/api/health
-curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:18081/api/logs
-curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:18081/api/exit_ip
-curl -H "Authorization: Bearer $TOKEN" -X POST http://127.0.0.1:18081/api/refresh
-curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:18081/api/nodes
-```
+## Tor boundaries
 
-Scan filtered or selected nodes from the API:
+Véspero starts a **client-only** Tor process with its own data directory and local SOCKS port. If a country is selected, it writes `ExitNodes {CC}` with `StrictNodes 1` and waits for full bootstrap before activating the route.
+
+That has important consequences:
+
+- Tor support is TCP-only in the current relay.
+- A country is a circuit constraint, not a permanent or dedicated IP.
+- Some countries may have no usable exits, so selection can fail.
+- Tor cannot make unsafe application behavior anonymous. DNS is sent as a SOCKS domain request, but endpoint security still matters.
+
+## Develop and verify
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" \
-  -H 'content-type: application/json' \
-  -X POST http://127.0.0.1:18081/api/test_nodes \
-  -d '{"ids":["NODE_ID"]}'
+cargo fmt -- --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+
+cd web
+npm ci
+npm run build
 ```
 
-Connect using a node id copied from the node list:
+On Linux, the provider E2E test starts the real service, keeps one relay port,
+checks Direct, Tor automatic, Tor country selection, VPNGate, and the return to
+Direct against public IP/geo services. It requires `tor`, `openvpn`, `curl`,
+`jq`, root access for TUN, and a freshly built binary and web console.
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" \
-  -H 'content-type: application/json' \
-  -X POST http://127.0.0.1:18081/api/connect \
-  -d '{"id":"NODE_ID"}'
+sudo VESPERO_E2E_FULL=1 ./scripts/e2e-linux.sh
 ```
 
-Disconnect:
+Success ends with `E2E_RESULT=PASS`. VPNGate is a live volunteer network, so
+the runner tries several current TCP candidates instead of trusting one node.
 
-```bash
-curl -H "Authorization: Bearer $TOKEN" -X POST http://127.0.0.1:18081/api/disconnect
-```
+The architecture and provider extension points are documented in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
-Check relay exit:
+---
 
-```bash
-curl -x socks5h://127.0.0.1:19080 https://api.ipify.org
-```
-
-The returned IP should be the selected VPNGate exit, not the VPS IP.
-
-## References
-
-- VPNGate public site: <https://www.vpngate.net/>
-- VPNGate project overview: <https://www.vpngate.net/en/about_overview.aspx>
-- VPNGate project operators and volunteer relay note: <https://www.vpngate.net/en/about_us.aspx>
-- VPNGate CSV/OpenVPN catalog endpoint used by this project: <https://www.vpngate.net/api/iphone/>
+<div align="center"><em>Véspero does not ask the client to move. It changes the sky beyond it.</em></div>

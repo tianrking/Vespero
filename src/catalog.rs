@@ -20,8 +20,12 @@ pub async fn fetch_nodes(cfg: &Config) -> anyhow::Result<Vec<Node>> {
 async fn fetch_catalog_text(cfg: &Config) -> anyhow::Result<String> {
     let mut builder = reqwest::Client::builder()
         .http1_only()
-        .user_agent("Mozilla/5.0 (compatible; VPNGate Link)")
-        .timeout(std::time::Duration::from_secs(15));
+        .user_agent("Mozilla/5.0 (compatible; Vespero/0.1; +https://github.com/tianrking/Vespero)")
+        // The public catalog is roughly a megabyte and occasionally stalls or
+        // returns a transient 5xx. Leave enough room for slower VPS routes;
+        // the curl fallback below adds bounded retries for those transient
+        // failures.
+        .timeout(std::time::Duration::from_secs(25));
     // P1-3: route the catalog fetch through an upstream proxy when configured,
     // for VPS hosts where vpngate.net is blocked or polluted.
     if let Some(proxy_url) = &cfg.upstream_proxy {
@@ -30,7 +34,7 @@ async fn fetch_catalog_text(cfg: &Config) -> anyhow::Result<String> {
     let client = builder.build()?;
     let reqwest_result = match client
         .get(&cfg.catalog_url)
-        .header(USER_AGENT, "Mozilla/5.0 (compatible; VPNGate Link)")
+        .header(USER_AGENT, "Mozilla/5.0 (compatible; Vespero/0.1)")
         .header(ACCEPT, "text/plain, text/csv, */*")
         .header(CACHE_CONTROL, "no-cache")
         .header(PRAGMA, "no-cache")
@@ -57,9 +61,14 @@ async fn fetch_catalog_text_with_curl(cfg: &Config) -> anyhow::Result<String> {
     cmd.arg("-fsSL")
         .arg("--http1.1")
         .arg("--max-time")
-        .arg("25")
+        .arg("30")
+        .arg("--retry")
+        .arg("2")
+        .arg("--retry-delay")
+        .arg("1")
+        .arg("--retry-all-errors")
         .arg("-A")
-        .arg("Mozilla/5.0 (compatible; VPNGate Link)");
+        .arg("Mozilla/5.0 (compatible; Vespero/0.1)");
     // P1-3: keep the curl fallback consistent with the reqwest path.
     if let Some(proxy_url) = &cfg.upstream_proxy {
         cmd.arg("--proxy").arg(proxy_url);
@@ -210,7 +219,10 @@ pub fn parse_remote(config: &str, fallback_host: &str) -> (String, u16, String) 
                 }
                 // OpenVPN defaults the remote port to 1194 when omitted; the
                 // old `parts.len() >= 3` guard dropped such endpoints entirely.
-                port = parts.next().and_then(|v| v.parse::<u16>().ok()).unwrap_or(1194);
+                port = parts
+                    .next()
+                    .and_then(|v| v.parse::<u16>().ok())
+                    .unwrap_or(1194);
                 if let Some(p) = parts.next() {
                     remote_proto = Some(p.to_ascii_lowercase());
                 }

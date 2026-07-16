@@ -9,7 +9,8 @@ use tokio::{
 use tracing::{info, warn};
 
 use crate::{
-    model::{Node, NodeStatus},
+    egress::EgressRoute,
+    model::{ActiveEgress, Node, NodeStatus, ProviderId},
     store::{AppState, save_nodes, save_runtime, unix_now},
 };
 
@@ -23,19 +24,11 @@ pub async fn connect_node(state: &AppState, node_id: &str) -> anyhow::Result<Str
     // P0-3: serialize connect/disconnect so two concurrent connects can never
     // spawn two OpenVPN processes fighting over the single tun device.
     let _connect_guard = state.connect_lock.lock().await;
+    crate::tor::stop_tor_locked(state).await?;
+    connect_node_locked(state, node_id).await
+}
 
-    state
-        .log("INFO", "openvpn", format!("connecting {node_id}"))
-        .await;
-    {
-        let mut runtime = state.runtime.write().await;
-        runtime.connecting = true;
-        runtime.last_message = format!("connecting {node_id}");
-        save_runtime(&state.cfg, &runtime).await.ok();
-    }
-
-    stop_openvpn_locked(state).await.ok();
-
+pub(crate) async fn connect_node_locked(state: &AppState, node_id: &str) -> anyhow::Result<String> {
     let node = {
         let nodes = state.nodes.read().await;
         nodes
@@ -45,8 +38,31 @@ pub async fn connect_node(state: &AppState, node_id: &str) -> anyhow::Result<Str
             .with_context(|| format!("node not found: {node_id}"))?
     };
 
+    state
+        .log("INFO", "openvpn", format!("connecting {node_id}"))
+        .await;
+    stop_openvpn_locked(state).await.ok();
+    crate::egress::block(
+        state,
+        ProviderId::Vpngate,
+        format!("VPNGate · {}", node.country_short),
+        format!("connecting VPNGate node {node_id}"),
+    )
+    .await;
+    {
+        let mut runtime = state.runtime.write().await;
+        runtime.connecting = true;
+        runtime.active_egress.country = Some(node.country_short.clone());
+        runtime.active_egress.node_id = Some(node.id.clone());
+        save_runtime(&state.cfg, &runtime).await.ok();
+    }
+
     let config_file = state.cfg.configs_dir().join(format!("{}.conf", node.id));
-    tokio::fs::write(&config_file, &node.config_text).await?;
+    if let Err(err) = tokio::fs::write(&config_file, &node.config_text).await {
+        let err = anyhow::Error::from(err).context("write OpenVPN configuration");
+        mark_failed(state, &node, err.to_string()).await;
+        return Err(err);
+    }
 
     let mut child = match spawn_openvpn(state, &config_file).await {
         Ok(child) => child,
@@ -110,6 +126,12 @@ pub async fn connect_node(state: &AppState, node_id: &str) -> anyhow::Result<Str
             setup_policy_routing(&state.cfg.tunnel_device).await.ok();
             let _ = state.tunnel_health_tx.send(true);
 
+            *state.egress_route.write().await = EgressRoute::Interface {
+                device: state.cfg.tunnel_device.clone(),
+                dns_over_tunnel: state.cfg.dns_over_tun,
+                dns_server: state.cfg.dns_server.clone(),
+            };
+
             {
                 let mut guard = state.openvpn.lock().await;
                 guard.child = Some(child);
@@ -132,7 +154,15 @@ pub async fn connect_node(state: &AppState, node_id: &str) -> anyhow::Result<Str
             {
                 let mut runtime = state.runtime.write().await;
                 runtime.active_node_id = Some(node.id.clone());
+                runtime.active_egress = ActiveEgress {
+                    provider: ProviderId::Vpngate,
+                    label: format!("VPNGate · {}", node.country_short),
+                    country: Some(node.country_short.clone()),
+                    node_id: Some(node.id.clone()),
+                    since: unix_now(),
+                };
                 runtime.connecting = false;
+                runtime.egress_ready = true;
                 runtime.last_message = format!("connected {}", node.id);
                 runtime.last_diagnosis = None;
                 save_runtime(&state.cfg, &runtime).await.ok();
@@ -179,7 +209,17 @@ pub async fn stop_openvpn(state: &AppState) -> anyhow::Result<()> {
 
 /// Stop the active OpenVPN session assuming the caller already holds the
 /// connect lock (used by `connect_node` before starting a fresh session).
-async fn stop_openvpn_locked(state: &AppState) -> anyhow::Result<()> {
+pub(crate) async fn stop_openvpn_locked(state: &AppState) -> anyhow::Result<()> {
+    let was_active = {
+        // Mark the transition before notifying the watchdog. An intentional
+        // stop must never be mistaken for a crash and trigger a late failover.
+        let mut runtime = state.runtime.write().await;
+        let was_active = runtime.active_egress.provider == ProviderId::Vpngate;
+        runtime.active_node_id = None;
+        runtime.egress_ready = false;
+        runtime.connecting = false;
+        was_active
+    };
     let _ = state.tunnel_health_tx.send(false);
     cleanup_policy_routing().await.ok();
     let mut guard = state.openvpn.lock().await;
@@ -191,6 +231,9 @@ async fn stop_openvpn_locked(state: &AppState) -> anyhow::Result<()> {
         tokio::fs::remove_file(path).await.ok();
     }
     guard.child = None;
+    *state.egress_route.write().await = EgressRoute::Blocked {
+        reason: "no managed egress is active".to_string(),
+    };
 
     {
         let mut nodes = state.nodes.write().await;
@@ -205,11 +248,14 @@ async fn stop_openvpn_locked(state: &AppState) -> anyhow::Result<()> {
     {
         let mut runtime = state.runtime.write().await;
         runtime.active_node_id = None;
+        runtime.egress_ready = false;
         runtime.connecting = false;
         runtime.last_message = "disconnected".to_string();
         save_runtime(&state.cfg, &runtime).await.ok();
     }
-    state.log("INFO", "openvpn", "disconnected").await;
+    if was_active {
+        state.log("INFO", "openvpn", "disconnected").await;
+    }
     Ok(())
 }
 
@@ -266,9 +312,18 @@ async fn mark_failed(state: &AppState, node: &Node, message: String) {
         let mut runtime = state.runtime.write().await;
         runtime.connecting = false;
         runtime.active_node_id = None;
-        runtime.last_message = message;
+        runtime.active_egress = ActiveEgress {
+            provider: ProviderId::Vpngate,
+            label: format!("VPNGate · {}", node.country_short),
+            country: Some(node.country_short.clone()),
+            node_id: Some(node.id.clone()),
+            since: unix_now(),
+        };
+        runtime.egress_ready = false;
+        runtime.last_message = message.clone();
         save_runtime(&state.cfg, &runtime).await.ok();
     }
+    *state.egress_route.write().await = EgressRoute::Blocked { reason: message };
 }
 
 async fn setup_policy_routing(dev: &str) -> anyhow::Result<()> {

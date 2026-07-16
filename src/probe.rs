@@ -306,6 +306,9 @@ mod tests {
             probe_concurrency: 4,
             probe_timeout: Duration::from_secs(2),
             enrich_enabled: false,
+            tor_cmd: "tor".to_string(),
+            tor_socks_addr: "127.0.0.1:19050".parse().unwrap(),
+            tor_bootstrap_timeout: Duration::from_secs(5),
         }
     }
 
@@ -342,7 +345,7 @@ mod tests {
     fn test_data_dir(suffix: &str) -> PathBuf {
         let mut p = std::env::temp_dir();
         p.push(format!(
-            "vpngate-link-probe-test-{}-{suffix}",
+            "vespero-probe-test-{}-{suffix}",
             std::process::id()
         ));
         p
@@ -374,7 +377,10 @@ mod tests {
         let latency = result
             .latency_ms
             .expect("a reachable probe must report a latency");
-        assert!(latency < 5_000, "local connect latency must be small: {latency}ms");
+        assert!(
+            latency < 5_000,
+            "local connect latency must be small: {latency}ms"
+        );
 
         // In-memory state is updated.
         let nodes = state.nodes.read().await;
@@ -410,9 +416,7 @@ mod tests {
         // Reserve a loopback port then release it so it is, with overwhelming
         // likelihood, closed — a connect then fails fast with ECONNREFUSED
         // rather than hanging until the 5s probe timeout.
-        let probe_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-            .await
-            .unwrap();
+        let probe_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let closed_port = probe_listener.local_addr().unwrap().port();
         drop(probe_listener);
 
@@ -428,7 +432,10 @@ mod tests {
             .await
             .expect("probe must return a result for a known node id");
         assert!(!result.ok, "a node with no listener must fail the probe");
-        assert!(result.latency_ms.is_none(), "a failed probe reports no latency");
+        assert!(
+            result.latency_ms.is_none(),
+            "a failed probe reports no latency"
+        );
 
         let nodes = state.nodes.read().await;
         let stored = nodes

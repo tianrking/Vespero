@@ -8,8 +8,8 @@ Set-Location $Root
 
 $Version = (Select-String -Path "Cargo.toml" -Pattern '^version = "([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
 $OutDir = Join-Path $Root "target/windows"
-$PackageDir = Join-Path $OutDir "vpngate-link-windows-$Arch"
-$ZipPath = Join-Path $OutDir "vpngate-link-windows-$Arch.zip"
+$PackageDir = Join-Path $OutDir "vespero-windows-$Arch"
+$ZipPath = Join-Path $OutDir "vespero-windows-$Arch.zip"
 
 if (!(Get-Command cargo -ErrorAction SilentlyContinue)) {
     throw "cargo is required."
@@ -39,9 +39,9 @@ New-Item -ItemType Directory -Force -Path $PackageDir | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $PackageDir "web") | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $PackageDir "data") | Out-Null
 
-Copy-Item (Join-Path $Root "target/release/vpngate-link.exe") (Join-Path $PackageDir "vpngate-link.exe")
+Copy-Item (Join-Path $Root "target/release/vespero.exe") (Join-Path $PackageDir "vespero.exe")
 Copy-Item (Join-Path $Root "README.md") (Join-Path $PackageDir "README.md")
-Copy-Item (Join-Path $Root "packaging/windows/vpngate-link.env") (Join-Path $PackageDir "vpngate-link.env")
+Copy-Item (Join-Path $Root "packaging/windows/vespero.env") (Join-Path $PackageDir "vespero.env")
 Copy-Item (Join-Path $Root "scripts/windows/run.ps1") (Join-Path $PackageDir "run.ps1")
 Copy-Item (Join-Path $Root "scripts/windows/install-startup-task.ps1") (Join-Path $PackageDir "install-startup-task.ps1")
 Copy-Item (Join-Path $Root "scripts/windows/uninstall-startup-task.ps1") (Join-Path $PackageDir "uninstall-startup-task.ps1")

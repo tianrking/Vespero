@@ -13,8 +13,8 @@ use crate::{
     catalog::fetch_nodes,
     model::{
         ConnectRequest, FavoriteRequest, GatewaySettings, Node, NodeStatus, NodeTestBatchRequest,
+        ProviderId, SelectEgressRequest,
     },
-    openvpn::{connect_node, stop_openvpn},
     probe, selection,
     store::{AppState, save_nodes, save_runtime, save_settings, unix_now},
 };
@@ -23,6 +23,9 @@ pub fn router(state: AppState) -> Router {
     let web_dir = state.cfg.web_dir.clone();
     Router::new()
         .route("/api/status", get(status))
+        .route("/api/providers", get(providers))
+        .route("/api/egress", get(current_egress))
+        .route("/api/egress/select", post(select_egress))
         .route("/api/nodes", get(nodes))
         .route("/api/logs", get(logs))
         .route("/api/health", get(health))
@@ -46,6 +49,45 @@ async fn status(State(state): State<AppState>, headers: HeaderMap) -> impl IntoR
     }
     let runtime = state.runtime.read().await.clone();
     Json(runtime).into_response()
+}
+
+async fn providers(State(state): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
+    if authorize(&state, &headers).is_err() {
+        return unauthorized_response();
+    }
+    Json(json!({ "providers": crate::egress::descriptors(&state).await })).into_response()
+}
+
+async fn current_egress(State(state): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
+    if authorize(&state, &headers).is_err() {
+        return unauthorized_response();
+    }
+    let active = state.runtime.read().await.active_egress.clone();
+    let runtime = state.runtime.read().await;
+    Json(json!({
+        "active": active,
+        "ready": runtime.egress_ready,
+        "message": runtime.last_message
+    }))
+    .into_response()
+}
+
+async fn select_egress(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(payload): Json<SelectEgressRequest>,
+) -> impl IntoResponse {
+    if authorize(&state, &headers).is_err() {
+        return unauthorized_response();
+    }
+    match crate::egress::select(&state, payload).await {
+        Ok(active) => Json(json!({ "ok": true, "active": active })).into_response(),
+        Err(err) => (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({ "ok": false, "error": err.to_string() })),
+        )
+            .into_response(),
+    }
 }
 
 async fn nodes(State(state): State<AppState>, headers: HeaderMap) -> impl IntoResponse {
@@ -126,7 +168,7 @@ async fn health(State(state): State<AppState>, headers: HeaderMap) -> impl IntoR
     let relay_ok = selection::relay_listening(&state).await;
     let runtime = state.runtime.read().await.clone();
     Json(json!({
-        "ok": relay_ok,
+        "ok": relay_ok && runtime.egress_ready,
         "relay": {
             "addr": state.cfg.relay_addr.to_string(),
             "ok": relay_ok
@@ -134,6 +176,10 @@ async fn health(State(state): State<AppState>, headers: HeaderMap) -> impl IntoR
         "tunnel": {
             "device": state.cfg.tunnel_device,
             "active_node_id": runtime.active_node_id
+        },
+        "egress": {
+            "active": runtime.active_egress,
+            "ready": runtime.egress_ready
         }
     }))
     .into_response()
@@ -212,9 +258,18 @@ async fn autoconnect(State(state): State<AppState>, headers: HeaderMap) -> impl 
         return unauthorized_response();
     }
     match selection::select_node(&state).await {
-        Some(node_id) => match connect_node(&state, &node_id).await {
-            Ok(message) => {
-                Json(json!({ "ok": true, "id": node_id, "message": message })).into_response()
+        Some(node_id) => match crate::egress::select(
+            &state,
+            SelectEgressRequest {
+                provider: ProviderId::Vpngate,
+                node_id: Some(node_id.clone()),
+                country: None,
+            },
+        )
+        .await
+        {
+            Ok(active) => {
+                Json(json!({ "ok": true, "id": node_id, "active": active })).into_response()
             }
             Err(err) => (
                 StatusCode::BAD_GATEWAY,
@@ -238,8 +293,17 @@ async fn connect(
     if authorize(&state, &headers).is_err() {
         return unauthorized_response();
     }
-    match connect_node(&state, &payload.id).await {
-        Ok(message) => Json(json!({ "ok": true, "message": message })).into_response(),
+    match crate::egress::select(
+        &state,
+        SelectEgressRequest {
+            provider: ProviderId::Vpngate,
+            node_id: Some(payload.id),
+            country: None,
+        },
+    )
+    .await
+    {
+        Ok(active) => Json(json!({ "ok": true, "active": active })).into_response(),
         Err(err) => (
             StatusCode::BAD_GATEWAY,
             Json(json!({ "ok": false, "error": err.to_string() })),
@@ -252,8 +316,17 @@ async fn disconnect(State(state): State<AppState>, headers: HeaderMap) -> impl I
     if authorize(&state, &headers).is_err() {
         return unauthorized_response();
     }
-    match stop_openvpn(&state).await {
-        Ok(()) => Json(json!({ "ok": true })).into_response(),
+    match crate::egress::select(
+        &state,
+        SelectEgressRequest {
+            provider: ProviderId::Direct,
+            node_id: None,
+            country: None,
+        },
+    )
+    .await
+    {
+        Ok(active) => Json(json!({ "ok": true, "active": active })).into_response(),
         Err(err) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "ok": false, "error": err.to_string() })),
@@ -339,6 +412,7 @@ fn authorize(state: &AppState, headers: &HeaderMap) -> Result<(), StatusCode> {
         .get("authorization")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
+        .or_else(|| headers.get("x-vespero-token").and_then(|v| v.to_str().ok()))
         .or_else(|| headers.get("x-vgl-token").and_then(|v| v.to_str().ok()));
 
     if token == Some(expected.as_str()) {

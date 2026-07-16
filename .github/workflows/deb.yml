@@ -60,13 +60,13 @@ jobs:
       - name: Lint Rust
         run: |
           set +e
-          cargo clippy --locked --all-targets -- -D warnings 2>&1 | tee /tmp/vpngate-link-clippy.log
+          cargo clippy --locked --all-targets -- -D warnings 2>&1 | tee /tmp/vespero-clippy.log
           status=${PIPESTATUS[0]}
           if [ "$status" -ne 0 ]; then
             python3 - <<'PY'
           from pathlib import Path
 
-          text = "\n".join(Path("/tmp/vpngate-link-clippy.log").read_text(errors="replace").splitlines()[-80:])
+          text = "\n".join(Path("/tmp/vespero-clippy.log").read_text(errors="replace").splitlines()[-80:])
           text = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
           print(f"::error title=Rust clippy failed::{text}")
           PY
@@ -94,7 +94,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential ca-certificates curl dpkg-dev openvpn iproute2 iptables
+          sudo apt-get install -y build-essential ca-certificates curl dpkg-dev openvpn tor iproute2 iptables
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -110,15 +110,15 @@ jobs:
       - name: Inspect package
         run: |
           ls -lah target/deb
-          dpkg-deb --info target/deb/vpngate-link_${{ matrix.arch }}.deb
-          dpkg-deb --contents target/deb/vpngate-link_${{ matrix.arch }}.deb | grep -E 'vpngate-link$|/web/index.html|vpngate-link.service|/etc/default/vpngate-link'
+          dpkg-deb --info target/deb/vespero_${{ matrix.arch }}.deb
+          dpkg-deb --contents target/deb/vespero_${{ matrix.arch }}.deb | grep -E 'vespero$|/web/index.html|vespero.service|/etc/default/vespero'
 
       - uses: actions/upload-artifact@v7
         with:
           name: deb-${{ matrix.arch }}
           path: |
-            target/deb/vpngate-link_*_${{ matrix.arch }}.deb
-            target/deb/vpngate-link_${{ matrix.arch }}.deb
+            target/deb/vespero_*_${{ matrix.arch }}.deb
+            target/deb/vespero_${{ matrix.arch }}.deb
           if-no-files-found: error
           retention-days: 14
 
@@ -157,7 +157,7 @@ jobs:
       - name: Install package in Ubuntu container
         run: |
           set -euxo pipefail
-          test -f "dist/vpngate-link_${{ matrix.arch }}.deb"
+          test -f "dist/vespero_${{ matrix.arch }}.deb"
           docker version
           docker run --rm \
             -v "$PWD/dist:/pkg:ro" \
@@ -166,24 +166,24 @@ jobs:
               export DEBIAN_FRONTEND=noninteractive
               apt-get update
               apt-get install -y ca-certificates curl
-              apt-get install -y /pkg/vpngate-link_${{ matrix.arch }}.deb
+              apt-get install -y /pkg/vespero_${{ matrix.arch }}.deb
 
-              test -x /opt/vpngate-link/vpngate-link
-              test -f /opt/vpngate-link/web/index.html
-              test -f /lib/systemd/system/vpngate-link.service
-              grep -q "^VGL_WEB_DIR=/opt/vpngate-link/web" /etc/default/vpngate-link
+              test -x /opt/vespero/vespero
+              test -f /opt/vespero/web/index.html
+              test -f /lib/systemd/system/vespero.service
+              grep -q "^VESPERO_WEB_DIR=/opt/vespero/web" /etc/default/vespero
 
-              TOKEN="$(grep "^VGL_TOKEN=" /etc/default/vpngate-link | cut -d= -f2-)"
+              TOKEN="$(grep "^VESPERO_TOKEN=" /etc/default/vespero | cut -d= -f2-)"
               test -n "$TOKEN"
               test "$TOKEN" != "__GENERATE_ON_INSTALL__"
 
-              VGL_CONTROL=127.0.0.1:18081 \
-              VGL_RELAY=127.0.0.1:19080 \
-              VGL_DATA_DIR=/tmp/vgl-data \
-              VGL_WEB_DIR=/opt/vpngate-link/web \
-              VGL_TOKEN="$TOKEN" \
-              VGL_REFRESH_SECONDS=86400 \
-              /opt/vpngate-link/vpngate-link > /tmp/vpngate-link.log 2>&1 &
+              VESPERO_CONTROL=127.0.0.1:18081 \
+              VESPERO_RELAY=127.0.0.1:19080 \
+              VESPERO_DATA_DIR=/tmp/vespero-data \
+              VESPERO_WEB_DIR=/opt/vespero/web \
+              VESPERO_TOKEN="$TOKEN" \
+              VESPERO_REFRESH_SECONDS=86400 \
+              /opt/vespero/vespero > /tmp/vespero.log 2>&1 &
               PID="$!"
 
               for _ in $(seq 1 40); do
@@ -196,7 +196,7 @@ jobs:
                 sleep 0.25
               done
 
-              cat /tmp/vpngate-link.log
+              cat /tmp/vespero.log
               kill "$PID" || true
               exit 1
             '
@@ -257,14 +257,14 @@ jobs:
         shell: pwsh
         run: |
           Get-ChildItem target/windows
-          $Zip = "target/windows/vpngate-link-windows-x64.zip"
+          $Zip = "target/windows/vespero-windows-x64.zip"
           if (!(Test-Path $Zip)) { throw "missing $Zip" }
           Expand-Archive -Path $Zip -DestinationPath target/windows/inspect -Force
           Get-ChildItem target/windows/inspect -Recurse | Select-Object FullName, Length
           foreach ($Path in @(
-            "target/windows/inspect/vpngate-link.exe",
+            "target/windows/inspect/vespero.exe",
             "target/windows/inspect/web/index.html",
-            "target/windows/inspect/vpngate-link.env",
+            "target/windows/inspect/vespero.env",
             "target/windows/inspect/run.ps1",
             "target/windows/inspect/install-startup-task.ps1",
             "target/windows/inspect/uninstall-startup-task.ps1"
@@ -275,7 +275,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: windows-x64
-          path: target/windows/vpngate-link-windows-x64.zip
+          path: target/windows/vespero-windows-x64.zip
           if-no-files-found: error
           retention-days: 14
 
@@ -299,22 +299,22 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          Expand-Archive -Path "dist/vpngate-link-windows-x64.zip" -DestinationPath "dist/app" -Force
+          Expand-Archive -Path "dist/vespero-windows-x64.zip" -DestinationPath "dist/app" -Force
           $Root = Resolve-Path "dist/app"
-          $EnvFile = Join-Path $Root "vpngate-link.env"
+          $EnvFile = Join-Path $Root "vespero.env"
           Set-Content -Path $EnvFile -Encoding ascii -Value @(
-            "VGL_CONTROL=127.0.0.1:18086",
-            "VGL_RELAY=127.0.0.1:19086",
-            "VGL_DATA_DIR=.\data",
-            "VGL_WEB_DIR=.\web",
-            "VGL_TUN=vgl0",
-            "VGL_TOKEN=windows-smoke-token",
-            "VGL_REFRESH_SECONDS=86400",
-            "VGL_MAX_NODES=10",
-            "VGL_CATALOG_URL=https://www.vpngate.net/api/iphone/",
-            "OPENVPN_CMD=openvpn.exe",
-            "OPENVPN_AUTH_USER=vpn",
-            "OPENVPN_AUTH_PASS=vpn"
+            "VESPERO_CONTROL=127.0.0.1:18086",
+            "VESPERO_RELAY=127.0.0.1:19086",
+            "VESPERO_DATA_DIR=.\data",
+            "VESPERO_WEB_DIR=.\web",
+            "VESPERO_TUN=vespero0",
+            "VESPERO_TOKEN=windows-smoke-token",
+            "VESPERO_REFRESH_SECONDS=86400",
+            "VESPERO_MAX_NODES=10",
+            "VESPERO_VPNGATE_CATALOG_URL=https://www.vpngate.net/api/iphone/",
+            "VESPERO_OPENVPN_CMD=openvpn.exe",
+            "VESPERO_OPENVPN_AUTH_USER=vpn",
+            "VESPERO_OPENVPN_AUTH_PASS=vpn"
           )
 
           $RunScript = Join-Path $Root "run.ps1"

@@ -1,6 +1,6 @@
 [package]
-name = "vpngate-link"
-version = "0.0.1"
+name = "vespero"
+version = "0.1.0"
 edition = "2024"
 
 [dependencies]

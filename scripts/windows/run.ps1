@@ -5,7 +5,7 @@ param(
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 if ([string]::IsNullOrWhiteSpace($EnvFile)) {
-    $EnvFile = Join-Path $Root "vpngate-link.env"
+    $EnvFile = Join-Path $Root "vespero.env"
 }
 
 function Set-EnvFromFile {
@@ -47,58 +47,60 @@ function Convert-ToAbsolutePath {
 
 Set-EnvFromFile $EnvFile
 
-Set-DefaultEnv "VGL_CONTROL" "127.0.0.1:18081"
-Set-DefaultEnv "VGL_RELAY" "127.0.0.1:19080"
-Set-DefaultEnv "VGL_DATA_DIR" (Join-Path $Root "data")
-Set-DefaultEnv "VGL_WEB_DIR" (Join-Path $Root "web")
-Set-DefaultEnv "VGL_TUN" "vgl0"
-Set-DefaultEnv "VGL_REFRESH_SECONDS" "1260"
-Set-DefaultEnv "VGL_MAX_NODES" "300"
-Set-DefaultEnv "VGL_CATALOG_URL" "https://www.vpngate.net/api/iphone/"
-Set-DefaultEnv "OPENVPN_CMD" "openvpn.exe"
-Set-DefaultEnv "OPENVPN_AUTH_USER" "vpn"
-Set-DefaultEnv "OPENVPN_AUTH_PASS" "vpn"
+Set-DefaultEnv "VESPERO_CONTROL" "127.0.0.1:18081"
+Set-DefaultEnv "VESPERO_RELAY" "127.0.0.1:19080"
+Set-DefaultEnv "VESPERO_DATA_DIR" (Join-Path $Root "data")
+Set-DefaultEnv "VESPERO_WEB_DIR" (Join-Path $Root "web")
+Set-DefaultEnv "VESPERO_TUN" "vespero0"
+Set-DefaultEnv "VESPERO_REFRESH_SECONDS" "1260"
+Set-DefaultEnv "VESPERO_MAX_NODES" "300"
+Set-DefaultEnv "VESPERO_VPNGATE_CATALOG_URL" "https://www.vpngate.net/api/iphone/"
+Set-DefaultEnv "VESPERO_OPENVPN_CMD" "openvpn.exe"
+Set-DefaultEnv "VESPERO_OPENVPN_AUTH_USER" "vpn"
+Set-DefaultEnv "VESPERO_OPENVPN_AUTH_PASS" "vpn"
+Set-DefaultEnv "VESPERO_TOR_CMD" "tor.exe"
+Set-DefaultEnv "VESPERO_TOR_SOCKS" "127.0.0.1:19050"
 
-$DataDir = Convert-ToAbsolutePath $env:VGL_DATA_DIR
-$WebDir = Convert-ToAbsolutePath $env:VGL_WEB_DIR
-[Environment]::SetEnvironmentVariable("VGL_DATA_DIR", $DataDir, "Process")
-[Environment]::SetEnvironmentVariable("VGL_WEB_DIR", $WebDir, "Process")
+$DataDir = Convert-ToAbsolutePath $env:VESPERO_DATA_DIR
+$WebDir = Convert-ToAbsolutePath $env:VESPERO_WEB_DIR
+[Environment]::SetEnvironmentVariable("VESPERO_DATA_DIR", $DataDir, "Process")
+[Environment]::SetEnvironmentVariable("VESPERO_WEB_DIR", $WebDir, "Process")
 New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
 
-if ([string]::IsNullOrWhiteSpace($env:VGL_TOKEN) -or $env:VGL_TOKEN -eq "__GENERATE_ON_INSTALL__") {
+if ([string]::IsNullOrWhiteSpace($env:VESPERO_TOKEN) -or $env:VESPERO_TOKEN -eq "__GENERATE_ON_INSTALL__") {
     $Token = [Guid]::NewGuid().ToString("N") + [Guid]::NewGuid().ToString("N").Substring(0, 4)
-    [Environment]::SetEnvironmentVariable("VGL_TOKEN", $Token, "Process")
+    [Environment]::SetEnvironmentVariable("VESPERO_TOKEN", $Token, "Process")
 
     if (Test-Path $EnvFile) {
         $Lines = Get-Content $EnvFile
         $Found = $false
         $Updated = foreach ($Line in $Lines) {
-            if ($Line -match "^VGL_TOKEN=") {
+            if ($Line -match "^VESPERO_TOKEN=") {
                 $Found = $true
-                "VGL_TOKEN=$Token"
+                "VESPERO_TOKEN=$Token"
             } else {
                 $Line
             }
         }
         if (!$Found) {
-            $Updated += "VGL_TOKEN=$Token"
+            $Updated += "VESPERO_TOKEN=$Token"
         }
         Set-Content -Path $EnvFile -Value $Updated -Encoding ascii
     }
 }
 
-$Exe = Join-Path $Root "vpngate-link.exe"
+$Exe = Join-Path $Root "vespero.exe"
 if (!(Test-Path $Exe)) {
     throw "Missing executable: $Exe"
 }
 
-Write-Host "VPNGate Link for Windows"
-Write-Host "Control UI: http://$env:VGL_CONTROL"
-Write-Host "Relay:      socks5/http://$env:VGL_RELAY"
-Write-Host "Token:      $env:VGL_TOKEN"
+Write-Host "Véspero for Windows"
+Write-Host "Control UI: http://$env:VESPERO_CONTROL"
+Write-Host "Relay:      socks5/http://$env:VESPERO_RELAY"
+Write-Host "Token:      $env:VESPERO_TOKEN"
 Write-Host ""
-Write-Host "Windows mode note: relay outbound device binding is Linux-only."
-Write-Host "Use Ubuntu Server for production-grade per-relay tunnel isolation."
+Write-Host "Windows note: VPNGate device binding is Linux-only; Direct and Tor work normally."
+Write-Host "Use Linux for isolated VPNGate tunnel routing."
 Write-Host ""
 
 & $Exe

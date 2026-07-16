@@ -14,6 +14,8 @@ use tokio::{
 };
 use tracing::{debug, info, warn};
 
+use crate::egress::{EgressRoute, SharedEgressRoute};
+
 /// P1-2: optional credentials for the local relay (SOCKS5 user/pass and HTTP
 /// Basic). When both fields are present the relay requires authentication.
 #[derive(Clone, Debug, Default)]
@@ -31,11 +33,9 @@ impl RelayAuth {
 /// Everything the relay needs that is derived from the host config.
 #[derive(Clone)]
 pub struct RelayOpts {
-    pub tunnel_device: String,
+    pub egress_route: SharedEgressRoute,
     pub auth: RelayAuth,
     pub max_conns: usize,
-    pub dns_over_tun: bool,
-    pub dns_server: String,
 }
 
 pub async fn serve_relay(addr: SocketAddr, opts: RelayOpts) -> anyhow::Result<()> {
@@ -43,8 +43,7 @@ pub async fn serve_relay(addr: SocketAddr, opts: RelayOpts) -> anyhow::Result<()
     let listener = TcpListener::bind(addr).await?;
     let semaphore = Arc::new(Semaphore::new(opts.max_conns.max(1)));
     info!(
-        "TCP relay listening on {addr}, device={}, auth={}, max_conns={}",
-        opts.tunnel_device,
+        "Véspero TCP relay listening on {addr}, auth={}, max_conns={}",
         opts.auth.enabled(),
         opts.max_conns
     );
@@ -145,7 +144,7 @@ async fn handle_socks5(mut client: TcpStream, opts: &Arc<RelayOpts>) -> anyhow::
     let port_raw = read_exact_vec(&mut client, 2).await?;
     let port = u16::from_be_bytes([port_raw[0], port_raw[1]]);
 
-    let mut upstream = match connect_via_device(&host, port, opts).await {
+    let mut upstream = match connect_via_egress(&host, port, opts).await {
         Ok(stream) => stream,
         Err(err) => {
             warn!("SOCKS5 connect {host}:{port} failed: {err}");
@@ -190,7 +189,7 @@ async fn handle_http(
         client
             .write_all(
                 b"HTTP/1.1 407 Proxy Authentication Required\r\n\
-                  Proxy-Authenticate: Basic realm=\"vpngate-link\"\r\n\
+                  Proxy-Authenticate: Basic realm=\"vespero\"\r\n\
                   Content-Length: 0\r\n\r\n",
             )
             .await?;
@@ -199,7 +198,7 @@ async fn handle_http(
 
     if method.eq_ignore_ascii_case("CONNECT") {
         let (host, port) = split_host_port(target, 443)?;
-        let mut upstream = connect_via_device(&host, port, opts).await?;
+        let mut upstream = connect_via_egress(&host, port, opts).await?;
         client
             .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
             .await?;
@@ -211,7 +210,7 @@ async fn handle_http(
     }
 
     let (host, port, path) = parse_http_target(target, &headers)?;
-    let mut upstream = connect_via_device(&host, port, opts).await?;
+    let mut upstream = connect_via_egress(&host, port, opts).await?;
     let mut request = format!("{method} {path} {version}\r\n");
     for line in headers {
         let lower = line.to_ascii_lowercase();
@@ -335,21 +334,71 @@ fn http_basic_auth_ok(headers: &[&str], opts: &RelayOpts) -> bool {
     false
 }
 
-async fn connect_via_device(
+async fn connect_via_egress(
     host: &str,
     port: u16,
     opts: &Arc<RelayOpts>,
 ) -> anyhow::Result<TcpStream> {
-    let host = host.to_string();
-    let dev = opts.tunnel_device.clone();
-    let dns_over_tun = opts.dns_over_tun;
-    let dns_server = opts.dns_server.clone();
-    let std_stream = tokio::task::spawn_blocking(move || {
-        connect_blocking(&host, port, &dev, dns_over_tun, &dns_server)
-    })
-    .await??;
-    std_stream.set_nonblocking(true)?;
-    Ok(TcpStream::from_std(std_stream)?)
+    let route = opts.egress_route.read().await.clone();
+    match route {
+        EgressRoute::Direct => Ok(TcpStream::connect((host, port)).await?),
+        EgressRoute::Interface {
+            device,
+            dns_over_tunnel,
+            dns_server,
+        } => {
+            let host = host.to_string();
+            let std_stream = tokio::task::spawn_blocking(move || {
+                connect_blocking(&host, port, &device, dns_over_tunnel, &dns_server)
+            })
+            .await??;
+            std_stream.set_nonblocking(true)?;
+            Ok(TcpStream::from_std(std_stream)?)
+        }
+        EgressRoute::Socks5 { server } => connect_via_socks5(server, host, port).await,
+        EgressRoute::Blocked { reason } => bail!("egress is not ready: {reason}"),
+    }
+}
+
+async fn connect_via_socks5(
+    server: SocketAddr,
+    host: &str,
+    port: u16,
+) -> anyhow::Result<TcpStream> {
+    let mut stream = TcpStream::connect(server)
+        .await
+        .with_context(|| format!("connect to upstream SOCKS5 at {server}"))?;
+    stream.write_all(&[0x05, 0x01, 0x00]).await?;
+    let method = read_exact_vec(&mut stream, 2).await?;
+    if method != [0x05, 0x00] {
+        bail!("upstream SOCKS5 rejected no-auth negotiation");
+    }
+
+    let host_bytes = host.as_bytes();
+    if host_bytes.len() > u8::MAX as usize {
+        bail!("target hostname is too long for SOCKS5");
+    }
+    let mut request = Vec::with_capacity(host_bytes.len() + 7);
+    request.extend_from_slice(&[0x05, 0x01, 0x00, 0x03, host_bytes.len() as u8]);
+    request.extend_from_slice(host_bytes);
+    request.extend_from_slice(&port.to_be_bytes());
+    stream.write_all(&request).await?;
+
+    let reply = read_exact_vec(&mut stream, 4).await?;
+    if reply[0] != 0x05 || reply[1] != 0x00 {
+        bail!(
+            "upstream SOCKS5 connect failed with code 0x{:02x}",
+            reply[1]
+        );
+    }
+    let address_len = match reply[3] {
+        0x01 => 4,
+        0x03 => read_exact_vec(&mut stream, 1).await?[0] as usize,
+        0x04 => 16,
+        other => bail!("upstream SOCKS5 returned address type 0x{other:02x}"),
+    };
+    let _ = read_exact_vec(&mut stream, address_len + 2).await?;
+    Ok(stream)
 }
 
 fn connect_blocking(

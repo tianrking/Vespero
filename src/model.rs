@@ -2,6 +2,61 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderId {
+    #[default]
+    Direct,
+    Vpngate,
+    Tor,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ActiveEgress {
+    pub provider: ProviderId,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub country: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<String>,
+    pub since: i64,
+}
+
+impl Default for ActiveEgress {
+    fn default() -> Self {
+        Self {
+            provider: ProviderId::Direct,
+            label: "Direct".to_string(),
+            country: None,
+            node_id: None,
+            since: 0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ProviderDescriptor {
+    pub id: ProviderId,
+    pub name: &'static str,
+    pub kind: &'static str,
+    pub description: &'static str,
+    pub available: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unavailable_reason: Option<String>,
+    pub supports_countries: bool,
+    pub supports_nodes: bool,
+    pub tcp_only: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct SelectEgressRequest {
+    pub provider: ProviderId,
+    #[serde(default)]
+    pub node_id: Option<String>,
+    #[serde(default)]
+    pub country: Option<String>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Node {
     pub id: String,
@@ -63,6 +118,12 @@ pub struct RuntimeStatus {
     /// P1-2: true when the local relay requires SOCKS5/HTTP auth credentials.
     #[serde(default)]
     pub relay_auth_enabled: bool,
+    /// The provider currently used for new relay connections. `active_node_id`
+    /// remains for compatibility with pre-Véspero VPNGate clients.
+    #[serde(default)]
+    pub active_egress: ActiveEgress,
+    #[serde(default = "default_true")]
+    pub egress_ready: bool,
 }
 
 impl RuntimeStatus {
@@ -78,8 +139,14 @@ impl RuntimeStatus {
             auth_enabled,
             last_diagnosis: None,
             relay_auth_enabled: false,
+            active_egress: ActiveEgress::default(),
+            egress_ready: true,
         }
     }
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// P2-3: a structured, code-tagged diagnosis surfaced to the UI in place of raw error strings.
