@@ -164,9 +164,30 @@ jobs:
             "ubuntu:${{ matrix.ubuntu }}" \
             bash -euxo pipefail -c '
               export DEBIAN_FRONTEND=noninteractive
-              apt-get update
-              apt-get install -y ca-certificates curl
-              apt-get install -y /pkg/vespero_${{ matrix.arch }}.deb
+              APT_OPTIONS=(
+                -o Acquire::Retries=5
+                -o Acquire::http::Timeout=30
+                -o Acquire::https::Timeout=30
+              )
+              apt_install() {
+                for attempt in 1 2 3; do
+                  if apt-get "${APT_OPTIONS[@]}" install --fix-missing -y "$@"; then
+                    return 0
+                  fi
+                  if [ "$attempt" -eq 3 ]; then
+                    return 1
+                  fi
+                  apt-get "${APT_OPTIONS[@]}" update
+                  sleep "$((attempt * 5))"
+                done
+              }
+
+              apt-get "${APT_OPTIONS[@]}" update
+              apt_install ca-certificates curl
+              find /etc/apt -type f \( -name "*.list" -o -name "*.sources" \) \
+                -exec sed -i "s|http://ports.ubuntu.com|https://ports.ubuntu.com|g" {} +
+              apt-get "${APT_OPTIONS[@]}" update
+              apt_install /pkg/vespero_${{ matrix.arch }}.deb
 
               test -x /opt/vespero/vespero
               test -f /opt/vespero/web/index.html
@@ -189,6 +210,10 @@ jobs:
               for _ in $(seq 1 40); do
                 if curl -fsS -H "Authorization: Bearer $TOKEN" http://127.0.0.1:18081/api/status > /tmp/status.json; then
                   cat /tmp/status.json
+                  curl -fsSL http://127.0.0.1:18081/docs/ > /tmp/docs.html
+                  grep -q "Swagger UI" /tmp/docs.html
+                  curl -fsS http://127.0.0.1:18081/openapi.json > /tmp/openapi.json
+                  grep -q "\"/api/egress/select\"" /tmp/openapi.json
                   kill "$PID"
                   wait "$PID" || true
                   exit 0
@@ -333,6 +358,13 @@ jobs:
                 $Status = Invoke-RestMethod -Headers $Headers -Uri "http://127.0.0.1:18086/api/status" -TimeoutSec 2
                 $Status | ConvertTo-Json -Depth 4
                 if ($Status.auth_enabled -ne $true) { throw "auth was not enabled" }
+                $Docs = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:18086/docs/" -TimeoutSec 5
+                if ($Docs.Content -notmatch "Swagger UI") { throw "Swagger UI was not served" }
+                $OpenApi = Invoke-RestMethod -Uri "http://127.0.0.1:18086/openapi.json" -TimeoutSec 5
+                if ($OpenApi.openapi -ne "3.1.0") { throw "unexpected OpenAPI version" }
+                if ($OpenApi.paths.PSObject.Properties.Name -notcontains "/api/egress/select") {
+                  throw "OpenAPI document is missing /api/egress/select"
+                }
                 exit 0
               } catch {
                 Start-Sleep -Milliseconds 500
