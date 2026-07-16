@@ -131,6 +131,7 @@ const emptySettings: Settings = {
 
 function App() {
   const [token, setToken] = React.useState(localStorage.getItem("vespero_token") || localStorage.getItem("vgl_token") || "");
+  const [tokenInput, setTokenInput] = React.useState("");
   const [status, setStatus] = React.useState<RuntimeStatus | null>(null);
   const [providers, setProviders] = React.useState<ProviderDescriptor[]>([]);
   const [torCountry, setTorCountry] = React.useState("US");
@@ -151,6 +152,16 @@ function App() {
   const [relayOk, setRelayOk] = React.useState<boolean | null>(null);
   const [authState, setAuthState] = React.useState<"unknown" | "ok" | "error">("unknown");
 
+  const resetControlData = React.useCallback(() => {
+    setStatus(null);
+    setProviders([]);
+    setSettings(emptySettings);
+    setNodes([]);
+    setLogs([]);
+    setExitIp("-");
+    setRelayOk(null);
+  }, []);
+
   const request = React.useCallback(
     async <T,>(path: string, init: RequestInit = {}): Promise<T> => {
       const headers = new Headers(init.headers || {});
@@ -166,8 +177,8 @@ function App() {
   );
 
   const loadAll = React.useCallback(async () => {
-    const [statusData, providerData, nodesData, settingsData, logsData] = await Promise.all([
-      request<RuntimeStatus>("/api/status"),
+    const statusData = await request<RuntimeStatus>("/api/status");
+    const [providerData, nodesData, settingsData, logsData] = await Promise.all([
       request<{ providers: ProviderDescriptor[] }>("/api/providers"),
       request<{ nodes: Node[] }>("/api/nodes"),
       request<Settings>("/api/settings"),
@@ -178,24 +189,41 @@ function App() {
     setNodes(nodesData.nodes);
     setSettings(settingsData);
     setLogs(logsData.logs.slice(-200).reverse());
-    setNotice(statusData.last_message || "Ready");
     setAuthState("ok");
+    return statusData;
   }, [request]);
 
   React.useEffect(() => {
-    loadAll().catch((err) => {
-      const message = err instanceof Error ? err.message : String(err);
-      setNotice(message);
-      setAuthState(message.toLowerCase().includes("unauthorized") ? "error" : "unknown");
-    });
-  }, [loadAll]);
+    if (!token) {
+      resetControlData();
+      setNotice("Enter the control token to continue");
+      setAuthState("error");
+      return;
+    }
+    setAuthState("unknown");
+    loadAll()
+      .then((statusData) => setNotice(statusData.last_message || "Ready"))
+      .catch((err) => {
+        const message = err instanceof Error ? err.message : String(err);
+        setNotice(message);
+        if (message.toLowerCase().includes("unauthorized")) {
+          resetControlData();
+          setAuthState("error");
+        }
+      });
+  }, [loadAll, resetControlData, token]);
 
   async function run(label: string, fn: () => Promise<void>) {
     setBusy(label);
     try {
       await fn();
     } catch (err) {
-      setNotice(err instanceof Error ? err.message : String(err));
+      const message = err instanceof Error ? err.message : String(err);
+      setNotice(message);
+      if (message.toLowerCase().includes("unauthorized")) {
+        resetControlData();
+        setAuthState("error");
+      }
     } finally {
       setBusy("");
     }
@@ -270,16 +298,30 @@ function App() {
       return statusRank(a) - statusRank(b) || latencyA - latencyB || b.score - a.score || a.sessions - b.sessions;
     });
   }, [countryFilter, favoriteFilter, favorites, filter, nodes, protoFilter, reachabilityFilter, sortMode, statusFilter]);
+  const controlsDisabled = Boolean(busy) || authState !== "ok";
 
   function saveToken() {
-    localStorage.setItem("vespero_token", token);
-    setNotice("Token saved");
+    const nextToken = tokenInput.trim();
+    if (!nextToken) {
+      setNotice(token ? "Enter a new token to replace the stored token" : "Control token is required");
+      return;
+    }
+    localStorage.setItem("vespero_token", nextToken);
+    localStorage.removeItem("vgl_token");
+    setToken(nextToken);
+    setTokenInput("");
+    setNotice("Checking token");
     setAuthState("unknown");
-    loadAll().catch((err) => {
-      const message = err instanceof Error ? err.message : String(err);
-      setNotice(message);
-      setAuthState(message.toLowerCase().includes("unauthorized") ? "error" : "unknown");
-    });
+  }
+
+  function clearToken() {
+    localStorage.removeItem("vespero_token");
+    localStorage.removeItem("vgl_token");
+    setToken("");
+    setTokenInput("");
+    resetControlData();
+    setNotice("Control token removed");
+    setAuthState("error");
   }
 
   function resetFilters() {
@@ -296,31 +338,34 @@ function App() {
   async function refreshRoutes() {
     await run("refresh", async () => {
       const res = await request<{ count: number }>("/api/refresh", { method: "POST" });
-      setNotice(`Loaded ${res.count} routes`);
       await loadAll();
+      setNotice(`Loaded ${res.count} routes`);
     });
   }
 
   async function connectNode(id: string) {
     await run(`connect:${id}`, async () => {
+      setExitIp("-");
       await request("/api/connect", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ id })
       });
       await loadAll();
+      setNotice(`Connected to ${id}`);
     });
   }
 
   async function selectEgress(provider: ProviderId, options: { node_id?: string; country?: string } = {}) {
     await run(`egress:${provider}`, async () => {
+      setExitIp("-");
       await request("/api/egress/select", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ provider, ...options })
       });
-      setNotice(`${provider === "direct" ? "Direct" : provider === "tor" ? "Tor" : "VPNGate"} egress selected`);
       await loadAll();
+      setNotice(`${provider === "direct" ? "Direct" : provider === "tor" ? "Tor" : "VPNGate"} egress selected`);
     });
   }
 
@@ -331,8 +376,8 @@ function App() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ id })
       });
-      setNotice(`${res.result.ok ? "Reachable" : "Failed"}: ${res.result.message}`);
       await loadAll();
+      setNotice(`${res.result.ok ? "Reachable" : "Failed"}: ${res.result.message}`);
     });
   }
 
@@ -348,18 +393,21 @@ function App() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ ids })
       });
-      setNotice(`Scanned ${res.tested} routes, ${res.available} reachable`);
       await loadAll();
+      setNotice(`Scanned ${res.tested} routes, ${res.available} reachable`);
     });
   }
 
   async function toggleFavorite(id: string) {
-    const res = await request<{ settings: Settings }>("/api/favorite", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ id })
+    await run(`favorite:${id}`, async () => {
+      const res = await request<{ settings: Settings }>("/api/favorite", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ id })
+      });
+      setSettings(res.settings);
+      setNotice(res.settings.favorite_node_ids.includes(id) ? "Route added to favorites" : "Route removed from favorites");
     });
-    setSettings(res.settings);
   }
 
   async function saveSettings() {
@@ -376,15 +424,19 @@ function App() {
 
   async function autoConnect() {
     await run("auto", async () => {
+      setExitIp("-");
       await request("/api/autoconnect", { method: "POST" });
       await loadAll();
+      setNotice("VPNGate auto selection complete");
     });
   }
 
   async function disconnect() {
     await run("disconnect", async () => {
+      setExitIp("-");
       await request("/api/disconnect", { method: "POST" });
       await loadAll();
+      setNotice("Direct egress selected");
     });
   }
 
@@ -398,10 +450,16 @@ function App() {
 
   async function checkExitIp() {
     await run("exit", async () => {
-      const res = await request<{ ip: string; latency_ms: number }>("/api/exit_ip");
-      setExitIp(`${res.ip} (${res.latency_ms} ms)`);
-      setNotice("Exit IP checked");
-      await loadAll();
+      setExitIp("Checking…");
+      try {
+        const res = await request<{ ip: string; latency_ms: number }>("/api/exit_ip");
+        setExitIp(`${res.ip} (${res.latency_ms} ms)`);
+        await loadAll();
+        setNotice("Exit IP checked");
+      } catch (err) {
+        setExitIp("-");
+        throw err;
+      }
     });
   }
 
@@ -417,10 +475,19 @@ function App() {
         </div>
         <div className="tokenBox">
           <span className={`authBadge ${authState}`}>
-            {authState === "ok" ? "Authorized" : authState === "error" ? "Token needed" : "Checking"}
+            {authState === "ok" ? "Authorized" : authState === "error" ? token ? "Invalid token" : "Token needed" : "Checking"}
           </span>
-          <input value={token} onChange={(event) => setToken(event.target.value)} type="password" placeholder="Control token" />
-          <button onClick={saveToken}><Save size={16} /> Save</button>
+          <input
+            value={tokenInput}
+            onChange={(event) => setTokenInput(event.target.value)}
+            onKeyDown={(event) => { if (event.key === "Enter") saveToken(); }}
+            type="password"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder={token ? "Token stored · enter to replace" : "Control token"}
+          />
+          <button disabled={!tokenInput.trim()} onClick={saveToken}><Save size={16} /> Save</button>
+          <button className="danger" disabled={!token} onClick={clearToken}><Ban size={16} /> Clear</button>
         </div>
       </header>
 
@@ -434,8 +501,8 @@ function App() {
           <div className="activeBeacon">
             <div className="beacon"><Navigation size={28} /></div>
             <span>Active egress</span>
-            <strong>{status?.egress_ready === false ? "Route unavailable" : activeEgress?.label || "Direct"}</strong>
-            <small>{status?.egress_ready === false ? status.last_message : activeEgress?.provider === "vpngate" ? activeNode?.remote_host : activeEgress?.provider === "tor" ? "Tor SOCKS upstream · TCP" : "Host network"}</small>
+            <strong>{authState !== "ok" ? "Authorization required" : status?.egress_ready === false ? "Route unavailable" : activeEgress?.label || "Unknown"}</strong>
+            <small>{authState !== "ok" ? "Enter a control token above" : status?.egress_ready === false ? status.last_message : activeEgress?.provider === "vpngate" ? activeNode?.remote_host : activeEgress?.provider === "tor" ? "Tor SOCKS upstream · TCP" : "Host network"}</small>
           </div>
         </section>
 
@@ -454,9 +521,10 @@ function App() {
               kind="LOCAL"
               description="Leave through this machine's own network. Fast, predictable, and always available."
               active={activeEgress?.provider === "direct" && status?.egress_ready !== false}
-              available
+              available={authState === "ok"}
+              unavailableReason={authState === "ok" ? undefined : "Authorize the control plane first"}
               action="Use direct"
-              busy={Boolean(busy)}
+              busy={controlsDisabled}
               onSelect={() => selectEgress("direct")}
             />
             <ProviderCard
@@ -465,10 +533,10 @@ function App() {
               kind="COMMUNITY"
               description="A public OpenVPN catalog with node testing, country filters, favorites, and failover."
               active={activeEgress?.provider === "vpngate" && status?.egress_ready !== false}
-              available={providerById.get("vpngate")?.available ?? false}
-              unavailableReason={providerById.get("vpngate")?.unavailable_reason}
+              available={authState === "ok" && (providerById.get("vpngate")?.available ?? false)}
+              unavailableReason={authState === "ok" ? providerById.get("vpngate")?.unavailable_reason : "Authorize the control plane first"}
               action="Choose best node"
-              busy={Boolean(busy)}
+              busy={controlsDisabled}
               onSelect={autoConnect}
             />
             <ProviderCard
@@ -477,10 +545,10 @@ function App() {
               kind="NETWORK · TCP"
               description="One managed Tor client, exposed as a local SOCKS upstream with an optional exit country."
               active={activeEgress?.provider === "tor" && status?.egress_ready !== false}
-              available={providerById.get("tor")?.available ?? false}
-              unavailableReason={providerById.get("tor")?.unavailable_reason}
+              available={authState === "ok" && (providerById.get("tor")?.available ?? false)}
+              unavailableReason={authState === "ok" ? providerById.get("tor")?.unavailable_reason : "Authorize the control plane first"}
               action="Route through Tor"
-              busy={Boolean(busy)}
+              busy={controlsDisabled}
               onSelect={() => selectEgress("tor", { country: torCountry || undefined })}
             >
               <label className="countryPicker">
@@ -495,7 +563,7 @@ function App() {
         </section>
 
         <section className="metrics">
-          <Metric icon={<Compass />} label="Provider" value={activeEgress?.provider?.toUpperCase() || "DIRECT"} hint={activeEgress?.label || "Host network"} />
+          <Metric icon={<Compass />} label="Provider" value={authState === "ok" ? activeEgress?.provider?.toUpperCase() || "-" : "-"} hint={authState === "ok" ? activeEgress?.label || "Unknown" : "Authorization required"} />
           <Metric icon={<Wifi />} label="Relay" value={status?.relay_addr || "-"} hint={`${relayOk === null ? "Not checked" : relayOk ? "Listening" : "Down"}${status?.relay_auth_enabled ? " · auth on" : ""}`} />
           <Metric icon={<Server />} label="Routes" value={String(status?.node_count || nodes.length)} hint={`${summary.reachable} reachable, ${favorites.size} favorites`} />
           <Metric icon={<Gauge />} label="Exit IP" value={exitIp} hint={notice} />
@@ -512,13 +580,13 @@ function App() {
         )}
 
         <section className="actions">
-          <button className="primary" disabled={Boolean(busy)} onClick={refreshRoutes}><RefreshCw size={16} /> Refresh</button>
-          <button disabled={Boolean(busy)} onClick={scanFilteredNodes}><CheckCircle2 size={16} /> Scan Visible</button>
-          <button disabled={Boolean(busy)} onClick={autoConnect}><Play size={16} /> Auto</button>
-          <button disabled={Boolean(busy)} onClick={checkHealth}><Activity size={16} /> Health</button>
-          <button disabled={Boolean(busy)} onClick={checkExitIp}><Wifi size={16} /> Exit IP</button>
+          <button className="primary" disabled={controlsDisabled} onClick={refreshRoutes}><RefreshCw size={16} /> Refresh</button>
+          <button disabled={controlsDisabled} onClick={scanFilteredNodes}><CheckCircle2 size={16} /> Scan Visible</button>
+          <button disabled={controlsDisabled} onClick={autoConnect}><Play size={16} /> Auto</button>
+          <button disabled={controlsDisabled} onClick={checkHealth}><Activity size={16} /> Health</button>
+          <button disabled={controlsDisabled} onClick={checkExitIp}><Wifi size={16} /> Exit IP</button>
           <button disabled={Boolean(busy)} onClick={resetFilters}><SlidersHorizontal size={16} /> Reset Filters</button>
-          <button className="danger" disabled={Boolean(busy)} onClick={disconnect}><Ban size={16} /> Fall back to direct</button>
+          <button className="danger" disabled={controlsDisabled} onClick={disconnect}><Ban size={16} /> Fall back to direct</button>
           <div className="search">
             <Search size={16} />
             <input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Filter country, endpoint, protocol" />
@@ -613,9 +681,14 @@ function App() {
                   )}
                   {filteredNodes.map((node) => (
                     <tr key={node.id} className={node.id === status?.active_node_id ? "activeRow" : ""}>
-                      <td><button className="mini" disabled={Boolean(busy) || status?.connecting} onClick={() => connectNode(node.id)}>Connect</button></td>
+                      <td><button className="mini" aria-label={`Connect to ${node.id}`} disabled={controlsDisabled || status?.connecting} onClick={() => connectNode(node.id)}>Connect</button></td>
                       <td>
-                        <button className={favorites.has(node.id) ? "star on" : "star"} disabled={Boolean(busy)} onClick={() => toggleFavorite(node.id)}>
+                        <button
+                          className={favorites.has(node.id) ? "star on" : "star"}
+                          aria-label={`${favorites.has(node.id) ? "Remove" : "Add"} ${node.id} ${favorites.has(node.id) ? "from" : "to"} favorites`}
+                          disabled={controlsDisabled}
+                          onClick={() => toggleFavorite(node.id)}
+                        >
                           <Star size={16} fill={favorites.has(node.id) ? "currentColor" : "none"} />
                         </button>
                       </td>
@@ -628,7 +701,7 @@ function App() {
                       <td>{node.score}</td>
                       <td>{formatSpeed(node.speed)}</td>
                       <td>{node.sessions}</td>
-                      <td><button className="mini ghost" disabled={Boolean(busy)} onClick={() => testNode(node.id)}>TCP</button></td>
+                      <td><button className="mini ghost" aria-label={`Test ${node.id} over TCP`} disabled={controlsDisabled} onClick={() => testNode(node.id)}>TCP</button></td>
                     </tr>
                   ))}
                 </tbody>
@@ -667,7 +740,7 @@ function App() {
               </Field>
               <label className="check"><input type="checkbox" checked={settings.connection_enabled} onChange={(event) => setSettings({ ...settings, connection_enabled: event.target.checked })} /> Enable auto connection</label>
               <label className="check"><input type="checkbox" checked={settings.fallback_to_any} onChange={(event) => setSettings({ ...settings, fallback_to_any: event.target.checked })} /> Fallback from favorites</label>
-              <button className="primary wide" disabled={Boolean(busy)} onClick={saveSettings}><Save size={16} /> Apply Settings</button>
+              <button className="primary wide" disabled={controlsDisabled} onClick={saveSettings}><Save size={16} /> Apply Settings</button>
             </div>
 
             <div className="panel logs">
@@ -763,11 +836,16 @@ function Metric({ icon, label, value, hint }: { icon: React.ReactNode; label: st
 }
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  const id = React.useId();
+  const control = React.isValidElement(children)
+    ? React.cloneElement(children as React.ReactElement<{ id?: string }>, { id })
+    : children;
+
   return (
-    <label className="field">
-      <span>{label}</span>
-      {children}
-    </label>
+    <div className="field">
+      <label htmlFor={id}>{label}</label>
+      {control}
+    </div>
   );
 }
 

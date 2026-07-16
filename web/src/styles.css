@@ -740,7 +740,7 @@ td code {
   padding: 0 16px 12px;
 }
 
-.field span, .check {
+.field label, .check {
   color: #475467;
   font-size: 13px;
 }
@@ -860,6 +860,13 @@ td code {
   }
   .hero h2 { font-size: 38px; }
   .activeBeacon { min-height: 150px; }
+  .activeBeacon > strong {
+    max-width: 100%;
+    overflow: visible;
+    line-height: 1.08;
+    text-overflow: clip;
+    white-space: normal;
+  }
   .providerSection { padding: 20px 14px; }
   .sectionTitle { align-items: start; flex-direction: column; }
   .sectionTitle > p { text-align: left; }
