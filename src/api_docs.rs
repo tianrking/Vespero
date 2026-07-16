@@ -11,7 +11,9 @@ use crate::model::{
 
 #[derive(ToSchema)]
 struct ErrorResponse {
+    #[schema(example = false)]
     ok: bool,
+    #[schema(example = "unauthorized")]
     error: String,
 }
 
@@ -464,5 +466,13 @@ mod tests {
             "bearer"
         );
         assert_eq!(json["security"][0]["bearer_auth"], serde_json::json!([]));
+        assert_eq!(
+            json["components"]["schemas"]["ErrorResponse"]["properties"]["ok"]["example"],
+            false
+        );
+        assert_eq!(
+            json["components"]["schemas"]["ErrorResponse"]["properties"]["error"]["example"],
+            "unauthorized"
+        );
     }
 }
