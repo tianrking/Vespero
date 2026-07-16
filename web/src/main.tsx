@@ -5,6 +5,7 @@ import {
   Ban,
   Cable,
   CheckCircle2,
+  CircleStop,
   Compass,
   Gauge,
   Globe2,
@@ -28,6 +29,19 @@ type NodeStatus = "new" | "available" | "failed" | "active";
 type RouteMode = "auto" | "fixed_country" | "fixed_node" | "favorites";
 type RouteIpType = "all" | "residential" | "hosting";
 type ProviderId = "direct" | "vpngate" | "tor";
+type ConnectionPhase =
+  | "ready"
+  | "queued"
+  | "stopping_previous"
+  | "preparing"
+  | "starting"
+  | "connecting"
+  | "authenticating"
+  | "configuring_tunnel"
+  | "verifying"
+  | "connected"
+  | "cancelled"
+  | "failed";
 
 type ActiveEgress = {
   provider: ProviderId;
@@ -54,6 +68,20 @@ type Diagnosis = {
   tag: string;
   message: string;
   hint?: string;
+};
+
+type ConnectionProgress = {
+  operation_id: number;
+  phase: ConnectionPhase;
+  percent: number;
+  provider: ProviderId;
+  label: string;
+  country?: string;
+  node_id?: string;
+  message: string;
+  cancellable: boolean;
+  started_at: number;
+  updated_at: number;
 };
 
 type Node = {
@@ -89,6 +117,7 @@ type RuntimeStatus = {
   relay_auth_enabled?: boolean;
   active_egress: ActiveEgress;
   egress_ready: boolean;
+  connection: ConnectionProgress;
 };
 
 type Settings = {
@@ -152,6 +181,7 @@ function App() {
   const [exitIp, setExitIp] = React.useState("-");
   const [relayOk, setRelayOk] = React.useState<boolean | null>(null);
   const [authState, setAuthState] = React.useState<"unknown" | "ok" | "error">("unknown");
+  const routeRequestId = React.useRef(0);
 
   const resetControlData = React.useCallback(() => {
     setStatus(null);
@@ -214,6 +244,37 @@ function App() {
       });
   }, [loadAll, resetControlData, token]);
 
+  const routeBusy =
+    busy.startsWith("connect:") ||
+    busy.startsWith("egress:") ||
+    busy === "auto" ||
+    busy === "disconnect";
+
+  React.useEffect(() => {
+    if (!token || authState !== "ok") return;
+    let disposed = false;
+    let polling = false;
+    const poll = async () => {
+      if (polling) return;
+      polling = true;
+      try {
+        const next = await request<RuntimeStatus>("/api/status");
+        if (!disposed) setStatus(next);
+      } catch {
+        // The full action request owns authentication errors. Progress polling
+        // stays quiet so it cannot replace a more useful action error.
+      } finally {
+        polling = false;
+      }
+    };
+    void poll();
+    const timer = window.setInterval(poll, status?.connecting || routeBusy ? 500 : 2500);
+    return () => {
+      disposed = true;
+      window.clearInterval(timer);
+    };
+  }, [authState, request, routeBusy, status?.connecting, token]);
+
   async function run(label: string, fn: () => Promise<void>) {
     setBusy(label);
     try {
@@ -227,6 +288,28 @@ function App() {
       }
     } finally {
       setBusy("");
+    }
+  }
+
+  async function runRoute(label: string, success: string, fn: () => Promise<void>) {
+    const requestId = ++routeRequestId.current;
+    setBusy(label);
+    setExitIp("-");
+    try {
+      await fn();
+      if (requestId !== routeRequestId.current) return;
+      await loadAll();
+      if (requestId === routeRequestId.current) setNotice(success);
+    } catch (err) {
+      if (requestId !== routeRequestId.current) return;
+      const message = err instanceof Error ? err.message : String(err);
+      if (!message.toLowerCase().includes("superseded")) setNotice(message);
+      if (message.toLowerCase().includes("unauthorized")) {
+        resetControlData();
+        setAuthState("error");
+      }
+    } finally {
+      if (requestId === routeRequestId.current) setBusy("");
     }
   }
 
@@ -300,6 +383,7 @@ function App() {
     });
   }, [countryFilter, favoriteFilter, favorites, filter, nodes, protoFilter, reachabilityFilter, sortMode, statusFilter]);
   const controlsDisabled = Boolean(busy) || authState !== "ok";
+  const routeControlsDisabled = authState !== "ok";
 
   function saveToken() {
     const nextToken = tokenInput.trim();
@@ -345,29 +429,27 @@ function App() {
   }
 
   async function connectNode(id: string) {
-    await run(`connect:${id}`, async () => {
-      setExitIp("-");
+    await runRoute(`connect:${id}`, `Connected to ${id}`, async () => {
       await request("/api/connect", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ id })
       });
-      await loadAll();
-      setNotice(`Connected to ${id}`);
     });
   }
 
   async function selectEgress(provider: ProviderId, options: { node_id?: string; country?: string } = {}) {
-    await run(`egress:${provider}`, async () => {
-      setExitIp("-");
-      await request("/api/egress/select", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ provider, ...options })
-      });
-      await loadAll();
-      setNotice(`${provider === "direct" ? "Direct" : provider === "tor" ? "Tor" : "VPNGate"} egress selected`);
-    });
+    await runRoute(
+      `egress:${provider}`,
+      `${provider === "direct" ? "Direct" : provider === "tor" ? "Tor" : "VPNGate"} egress selected`,
+      async () => {
+        await request("/api/egress/select", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ provider, ...options })
+        });
+      }
+    );
   }
 
   async function testNode(id: string) {
@@ -424,20 +506,14 @@ function App() {
   }
 
   async function autoConnect() {
-    await run("auto", async () => {
-      setExitIp("-");
+    await runRoute("auto", "VPNGate auto selection complete", async () => {
       await request("/api/autoconnect", { method: "POST" });
-      await loadAll();
-      setNotice("VPNGate auto selection complete");
     });
   }
 
   async function disconnect() {
-    await run("disconnect", async () => {
-      setExitIp("-");
+    await runRoute("disconnect", "Direct egress selected", async () => {
       await request("/api/disconnect", { method: "POST" });
-      await loadAll();
-      setNotice("Direct egress selected");
     });
   }
 
@@ -502,10 +578,19 @@ function App() {
           <div className="activeBeacon">
             <div className="beacon"><Navigation size={28} /></div>
             <span>Active egress</span>
-            <strong>{authState !== "ok" ? "Authorization required" : status?.egress_ready === false ? "Route unavailable" : activeEgress?.label || "Unknown"}</strong>
-            <small>{authState !== "ok" ? "Enter the control password above" : status?.egress_ready === false ? status.last_message : activeEgress?.provider === "vpngate" ? activeNode?.remote_host : activeEgress?.provider === "tor" ? "Tor SOCKS upstream · TCP" : "Host network"}</small>
+            <strong>{authState !== "ok" ? "Authorization required" : status?.connecting ? status.connection.label : status?.egress_ready === false ? "Route unavailable" : activeEgress?.label || "Unknown"}</strong>
+            <small>{authState !== "ok" ? "Enter the control password above" : status?.connecting ? status.connection.message : status?.egress_ready === false ? status.last_message : activeEgress?.provider === "vpngate" ? activeNode?.remote_host : activeEgress?.provider === "tor" ? "Tor SOCKS upstream · TCP" : "Host network"}</small>
           </div>
         </section>
+
+        {authState === "ok" && status?.connection ? (
+          <ConnectionJourney
+            progress={status.connection}
+            connecting={status.connecting}
+            onCancel={disconnect}
+            disabled={routeControlsDisabled}
+          />
+        ) : null}
 
         <section className="providerSection">
           <div className="sectionTitle">
@@ -525,7 +610,7 @@ function App() {
               available={authState === "ok"}
               unavailableReason={authState === "ok" ? undefined : "Authorize the control plane first"}
               action="Use direct"
-              busy={controlsDisabled}
+              busy={routeControlsDisabled}
               onSelect={() => selectEgress("direct")}
             />
             <ProviderCard
@@ -537,7 +622,7 @@ function App() {
               available={authState === "ok" && (providerById.get("vpngate")?.available ?? false)}
               unavailableReason={authState === "ok" ? providerById.get("vpngate")?.unavailable_reason : "Authorize the control plane first"}
               action="Choose best node"
-              busy={controlsDisabled}
+              busy={routeControlsDisabled}
               onSelect={autoConnect}
             />
             <ProviderCard
@@ -549,7 +634,7 @@ function App() {
               available={authState === "ok" && (providerById.get("tor")?.available ?? false)}
               unavailableReason={authState === "ok" ? providerById.get("tor")?.unavailable_reason : "Authorize the control plane first"}
               action="Route through Tor"
-              busy={controlsDisabled}
+              busy={routeControlsDisabled}
               onSelect={() => selectEgress("tor", { country: torCountry || undefined })}
             >
               <div className="countryPicker">
@@ -587,7 +672,10 @@ function App() {
           <button disabled={controlsDisabled} onClick={checkHealth}><Activity size={16} /> Health</button>
           <button disabled={controlsDisabled} onClick={checkExitIp}><Wifi size={16} /> Exit IP</button>
           <button disabled={Boolean(busy)} onClick={resetFilters}><SlidersHorizontal size={16} /> Reset Filters</button>
-          <button className="danger" disabled={controlsDisabled} onClick={disconnect}><Ban size={16} /> Fall back to direct</button>
+          <button className="danger" disabled={routeControlsDisabled} onClick={disconnect}>
+            {status?.connecting ? <CircleStop size={16} /> : <Ban size={16} />}
+            {status?.connecting ? "Cancel & use direct" : "Fall back to direct"}
+          </button>
           <div className="search">
             <Search size={16} />
             <input value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Filter country, endpoint, protocol" />
@@ -682,7 +770,11 @@ function App() {
                   )}
                   {filteredNodes.map((node) => (
                     <tr key={node.id} className={node.id === status?.active_node_id ? "activeRow" : ""}>
-                      <td><button className="mini" aria-label={`Connect to ${node.id}`} disabled={controlsDisabled || status?.connecting} onClick={() => connectNode(node.id)}>Connect</button></td>
+                      <td>
+                        <button className="mini" aria-label={`Connect to ${node.id}`} disabled={routeControlsDisabled} onClick={() => connectNode(node.id)}>
+                          {status?.connecting && status.connection.node_id === node.id ? "Switching…" : "Connect"}
+                        </button>
+                      </td>
                       <td>
                         <button
                           className={favorites.has(node.id) ? "star on" : "star"}
@@ -781,6 +873,73 @@ const TOR_COUNTRIES: Array<[string, string]> = [
   ["SG", "Singapore"],
   ["AU", "Australia"]
 ];
+
+const CONNECTION_STEPS = [
+  { at: 8, label: "Release" },
+  { at: 24, label: "Prepare" },
+  { at: 42, label: "Connect" },
+  { at: 76, label: "Configure" },
+  { at: 94, label: "Verify" }
+] as const;
+
+function ConnectionJourney({
+  progress,
+  connecting,
+  onCancel,
+  disabled
+}: {
+  progress: ConnectionProgress;
+  connecting: boolean;
+  onCancel: () => void;
+  disabled: boolean;
+}) {
+  const stateClass = progress.phase === "failed" ? "failed" : progress.phase === "cancelled" ? "cancelled" : connecting ? "live" : "ready";
+  const phaseLabel = progress.phase.replaceAll("_", " ");
+
+  return (
+    <section className={`connectionJourney ${stateClass}`} aria-live="polite">
+      <div className="journeyHead">
+        <div>
+          <span className="eyebrow">Connection journey</span>
+          <h2>{progress.label}</h2>
+          <p>{progress.message}</p>
+        </div>
+        <div className="journeyState">
+          {connecting ? <Loader2 size={16} /> : progress.phase === "failed" ? <Ban size={16} /> : <CheckCircle2 size={16} />}
+          <span>{phaseLabel}</span>
+          <strong>{progress.percent}%</strong>
+        </div>
+      </div>
+      <div
+        className="progressTrack"
+        role="progressbar"
+        aria-label={`Switching to ${progress.label}`}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={progress.percent}
+      >
+        <span style={{ width: `${progress.percent}%` }} />
+      </div>
+      <div className="journeySteps">
+        {CONNECTION_STEPS.map((step) => (
+          <div className={progress.percent >= step.at ? "done" : ""} key={step.label}>
+            <span>{progress.percent >= step.at ? <CheckCircle2 size={13} /> : null}</span>
+            <small>{step.label}</small>
+          </div>
+        ))}
+        <div className={progress.percent >= 100 ? "done" : ""}>
+          <span>{progress.percent >= 100 ? <CheckCircle2 size={13} /> : null}</span>
+          <small>Ready</small>
+        </div>
+      </div>
+      {connecting && progress.cancellable ? (
+        <button className="journeyCancel danger" disabled={disabled} onClick={onCancel}>
+          <CircleStop size={15} /> Cancel task & use direct
+        </button>
+      ) : null}
+    </section>
+  );
+}
 
 function ProviderCard({
   icon,
