@@ -130,6 +130,7 @@ const emptySettings: Settings = {
 };
 
 function App() {
+  const torCountryId = React.useId();
   const [token, setToken] = React.useState(localStorage.getItem("vespero_token") || localStorage.getItem("vgl_token") || "");
   const [tokenInput, setTokenInput] = React.useState("");
   const [status, setStatus] = React.useState<RuntimeStatus | null>(null);
@@ -551,13 +552,13 @@ function App() {
               busy={controlsDisabled}
               onSelect={() => selectEgress("tor", { country: torCountry || undefined })}
             >
-              <label className="countryPicker">
-                <span>Exit country</span>
-                <select value={torCountry} onChange={(event) => setTorCountry(event.target.value)}>
+              <div className="countryPicker">
+                <label htmlFor={torCountryId}>Exit country</label>
+                <select id={torCountryId} value={torCountry} onChange={(event) => setTorCountry(event.target.value)}>
                   <option value="">Automatic</option>
                   {TOR_COUNTRIES.map(([code, name]) => <option key={code} value={code}>{code} · {name}</option>)}
                 </select>
-              </label>
+              </div>
             </ProviderCard>
           </div>
         </section>
