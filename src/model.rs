@@ -126,6 +126,8 @@ pub struct RuntimeStatus {
     pub active_egress: ActiveEgress,
     #[serde(default = "default_true")]
     pub egress_ready: bool,
+    #[serde(default)]
+    pub connection: ConnectionProgress,
 }
 
 impl RuntimeStatus {
@@ -143,12 +145,66 @@ impl RuntimeStatus {
             relay_auth_enabled: false,
             active_egress: ActiveEgress::default(),
             egress_ready: true,
+            connection: ConnectionProgress::default(),
         }
     }
 }
 
 fn default_true() -> bool {
     true
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ConnectionPhase {
+    #[default]
+    Ready,
+    Queued,
+    StoppingPrevious,
+    Preparing,
+    Starting,
+    Connecting,
+    Authenticating,
+    ConfiguringTunnel,
+    Verifying,
+    Connected,
+    Cancelled,
+    Failed,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
+pub struct ConnectionProgress {
+    pub operation_id: u64,
+    pub phase: ConnectionPhase,
+    pub percent: u8,
+    pub provider: ProviderId,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub country: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<String>,
+    pub message: String,
+    pub cancellable: bool,
+    pub started_at: i64,
+    pub updated_at: i64,
+}
+
+impl Default for ConnectionProgress {
+    fn default() -> Self {
+        Self {
+            operation_id: 0,
+            phase: ConnectionPhase::Ready,
+            percent: 100,
+            provider: ProviderId::Direct,
+            label: "Direct".to_string(),
+            country: None,
+            node_id: None,
+            message: "Ready".to_string(),
+            cancellable: false,
+            started_at: 0,
+            updated_at: 0,
+        }
+    }
 }
 
 /// P2-3: a structured, code-tagged diagnosis surfaced to the UI in place of raw error strings.

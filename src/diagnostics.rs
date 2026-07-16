@@ -114,6 +114,15 @@ pub fn diagnose_openvpn_failure(log_tail: &str) -> Diagnosis {
             "未找到 openvpn 命令".into(),
             "系统未安装 OpenVPN,或 PATH 不正确。安装:apt-get install -y openvpn。".into(),
         )
+    } else if lower.contains("device or resource busy")
+        || lower.contains("tunsetiff") && lower.contains("busy")
+    {
+        (
+            2011,
+            "ERR_OVPN_TUN_BUSY",
+            "虚拟网卡正在被上一条连接占用".into(),
+            "Véspero 会终止并回收上一条 OpenVPN 任务后再重试。若仍然出现，请检查是否有外部程序使用同名 TUN 设备。".into(),
+        )
     } else if lower.contains("cannot allocate tun")
         || lower.contains("cannot open tun")
         || lower.contains("cannot ioctl")
@@ -240,6 +249,15 @@ mod tests {
     fn openvpn_log_categorizes_tun_unavailable() {
         let d = diagnose_openvpn_failure("Cannot allocate tun dev");
         assert_eq!(d.code, 2009);
+    }
+
+    #[test]
+    fn openvpn_log_categorizes_a_busy_managed_tun_separately() {
+        let d = diagnose_openvpn_failure(
+            "ERROR: Cannot ioctl TUNSETIFF vespero0: Device or resource busy (errno=16)",
+        );
+        assert_eq!(d.code, 2011);
+        assert_eq!(d.tag, "ERR_OVPN_TUN_BUSY");
     }
 
     #[test]

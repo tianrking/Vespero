@@ -13,6 +13,7 @@ mod selection;
 mod server;
 mod store;
 mod tor;
+mod transition;
 mod watchdog;
 
 use tokio::net::TcpListener;

@@ -83,11 +83,7 @@ async fn select_egress(
     }
     match crate::egress::select(&state, payload).await {
         Ok(active) => Json(json!({ "ok": true, "active": active })).into_response(),
-        Err(err) => (
-            StatusCode::BAD_GATEWAY,
-            Json(json!({ "ok": false, "error": err.to_string() })),
-        )
-            .into_response(),
+        Err(err) => egress_error_response(err, StatusCode::BAD_GATEWAY),
     }
 }
 
@@ -272,11 +268,7 @@ async fn autoconnect(State(state): State<AppState>, headers: HeaderMap) -> impl 
             Ok(active) => {
                 Json(json!({ "ok": true, "id": node_id, "active": active })).into_response()
             }
-            Err(err) => (
-                StatusCode::BAD_GATEWAY,
-                Json(json!({ "ok": false, "error": err.to_string() })),
-            )
-                .into_response(),
+            Err(err) => egress_error_response(err, StatusCode::BAD_GATEWAY),
         },
         None => (
             StatusCode::NOT_FOUND,
@@ -305,11 +297,7 @@ async fn connect(
     .await
     {
         Ok(active) => Json(json!({ "ok": true, "active": active })).into_response(),
-        Err(err) => (
-            StatusCode::BAD_GATEWAY,
-            Json(json!({ "ok": false, "error": err.to_string() })),
-        )
-            .into_response(),
+        Err(err) => egress_error_response(err, StatusCode::BAD_GATEWAY),
     }
 }
 
@@ -328,12 +316,25 @@ async fn disconnect(State(state): State<AppState>, headers: HeaderMap) -> impl I
     .await
     {
         Ok(active) => Json(json!({ "ok": true, "active": active })).into_response(),
-        Err(err) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "ok": false, "error": err.to_string() })),
-        )
-            .into_response(),
+        Err(err) => egress_error_response(err, StatusCode::INTERNAL_SERVER_ERROR),
     }
+}
+
+fn egress_error_response(err: anyhow::Error, fallback: StatusCode) -> axum::response::Response {
+    let cancelled = crate::transition::is_cancelled(&err);
+    (
+        if cancelled {
+            StatusCode::CONFLICT
+        } else {
+            fallback
+        },
+        Json(json!({
+            "ok": false,
+            "cancelled": cancelled,
+            "error": err.to_string()
+        })),
+    )
+        .into_response()
 }
 
 pub async fn do_refresh(state: &AppState) -> anyhow::Result<usize> {

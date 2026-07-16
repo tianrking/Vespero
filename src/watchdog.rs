@@ -15,8 +15,8 @@ use std::{future::Future, pin::Pin, time::Duration};
 use tracing::{info, warn};
 
 use crate::{
-    model::{NodeStatus, ProviderId},
-    openvpn::{connect_node, stop_openvpn},
+    egress,
+    model::{NodeStatus, ProviderId, SelectEgressRequest},
     selection, server,
     store::{AppState, save_nodes, unix_now},
 };
@@ -129,9 +129,25 @@ fn failover(state: &AppState, attempt: u32) -> Pin<Box<dyn Future<Output = ()> +
         }
 
         match selection::select_node(state).await {
-            Some(id) => match connect_node(state, &id).await {
-                Ok(_) => info!(target: "watchdog", "failed over to {id}"),
+            Some(id) => match egress::select_background(
+                state,
+                SelectEgressRequest {
+                    provider: ProviderId::Vpngate,
+                    node_id: Some(id.clone()),
+                    country: None,
+                },
+            )
+            .await
+            {
+                Ok(Some(_)) => info!(target: "watchdog", "failed over to {id}"),
+                Ok(None) => {
+                    info!(target: "watchdog", "failover skipped because a user switch is active");
+                }
                 Err(err) => {
+                    if crate::transition::is_cancelled(&err) {
+                        info!(target: "watchdog", "failover cancelled by a newer user selection");
+                        return;
+                    }
                     warn!(target: "watchdog", "connect {id} failed: {err}");
                     failover(state, attempt + 1).await;
                 }
@@ -141,7 +157,15 @@ fn failover(state: &AppState, attempt: u32) -> Pin<Box<dyn Future<Output = ()> +
                 state
                     .log("WARNING", "watchdog", "no candidate; refreshing catalog")
                     .await;
-                let _ = stop_openvpn(state).await;
+                let _ = egress::select_background(
+                    state,
+                    SelectEgressRequest {
+                        provider: ProviderId::Direct,
+                        node_id: None,
+                        country: None,
+                    },
+                )
+                .await;
                 let bg = state.clone();
                 tokio::spawn(async move {
                     tokio::time::sleep(RESCHEDULE_DELAY).await;

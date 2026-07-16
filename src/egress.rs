@@ -3,7 +3,7 @@ use std::{net::SocketAddr, sync::Arc, time::Duration};
 use tokio::{process::Command, sync::RwLock, time::timeout};
 
 use crate::{
-    model::{ActiveEgress, ProviderDescriptor, ProviderId, SelectEgressRequest},
+    model::{ActiveEgress, ConnectionPhase, ProviderDescriptor, ProviderId, SelectEgressRequest},
     openvpn,
     store::AppState,
     tor,
@@ -79,13 +79,30 @@ pub async fn select(
     state: &AppState,
     request: SelectEgressRequest,
 ) -> anyhow::Result<ActiveEgress> {
-    let _guard = state.connect_lock.lock().await;
-    match request.provider {
-        ProviderId::Direct => {
-            openvpn::stop_openvpn_locked(state).await?;
-            tor::stop_tor_locked(state).await?;
-            activate_direct(state, "direct egress selected").await;
-        }
+    select_inner(state, request, true)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("connection request was not scheduled"))
+}
+
+/// Start a watchdog transition only when no user-driven transition is active.
+/// This prevents a late failover from cancelling a route the user just chose.
+pub async fn select_background(
+    state: &AppState,
+    request: SelectEgressRequest,
+) -> anyhow::Result<Option<ActiveEgress>> {
+    select_inner(state, request, false).await
+}
+
+async fn select_inner(
+    state: &AppState,
+    mut request: SelectEgressRequest,
+    preempt: bool,
+) -> anyhow::Result<Option<ActiveEgress>> {
+    let target = match request.provider {
+        ProviderId::Direct => ActiveEgress {
+            since: crate::store::unix_now(),
+            ..ActiveEgress::default()
+        },
         ProviderId::Vpngate => {
             let node_id = request
                 .node_id
@@ -93,28 +110,137 @@ pub async fn select(
                 .map(str::trim)
                 .filter(|id| !id.is_empty())
                 .ok_or_else(|| anyhow::anyhow!("node_id is required for the VPNGate provider"))?;
-            if !state
+            let node = state
                 .nodes
                 .read()
                 .await
                 .iter()
-                .any(|node| node.id == node_id)
-            {
-                anyhow::bail!("VPNGate node not found: {node_id}");
+                .find(|node| node.id == node_id)
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("VPNGate node not found: {node_id}"))?;
+            ActiveEgress {
+                provider: ProviderId::Vpngate,
+                label: format!("VPNGate · {}", node.country_short),
+                country: Some(node.country_short),
+                node_id: Some(node.id),
+                since: crate::store::unix_now(),
             }
-            tor::stop_tor_locked(state).await?;
-            openvpn::connect_node_locked(state, node_id).await?;
         }
         ProviderId::Tor => {
             let country = tor::normalize_country(request.country.as_deref())?;
-            openvpn::stop_openvpn_locked(state).await?;
-            tor::start_tor_locked(state, country.as_deref()).await?;
+            request.country = country.clone();
+            ActiveEgress {
+                provider: ProviderId::Tor,
+                label: country
+                    .as_deref()
+                    .map(|code| format!("Tor · {code}"))
+                    .unwrap_or_else(|| "Tor · Automatic".to_string()),
+                country,
+                node_id: None,
+                since: crate::store::unix_now(),
+            }
+        }
+    };
+    let Some(mut ticket) = state
+        .begin_transition(
+            target.clone(),
+            format!("Queued switch to {}", target.label),
+            preempt,
+        )
+        .await
+    else {
+        return Ok(None);
+    };
+    let _guard = state.connect_lock.lock().await;
+    if ticket.is_cancelled() {
+        return Err(ticket.cancellation_error());
+    }
+    state
+        .transition_progress(
+            ticket.id(),
+            ConnectionPhase::StoppingPrevious,
+            8,
+            format!("Leaving the previous route for {}", target.label),
+        )
+        .await;
+
+    let result = match request.provider {
+        ProviderId::Direct => match openvpn::stop_openvpn_locked(state).await {
+            Ok(()) => match tor::stop_tor_locked(state).await {
+                Ok(()) => {
+                    if ticket.is_cancelled() {
+                        Err(ticket.cancellation_error())
+                    } else {
+                        activate_direct(state, "direct egress selected", &ticket).await
+                    }
+                }
+                Err(err) => Err(err),
+            },
+            Err(err) => Err(err),
+        },
+        ProviderId::Vpngate => {
+            let node_id = target
+                .node_id
+                .as_deref()
+                .expect("VPNGate target was validated before transition start");
+            match tor::stop_tor_locked(state).await {
+                Ok(()) => openvpn::connect_node_locked(state, node_id, &mut ticket)
+                    .await
+                    .map(|_| ()),
+                Err(err) => Err(err),
+            }
+        }
+        ProviderId::Tor => match openvpn::stop_openvpn_locked(state).await {
+            Ok(()) => tor::start_tor_locked(state, request.country.as_deref(), &mut ticket).await,
+            Err(err) => Err(err),
+        },
+    };
+
+    match result {
+        Ok(()) => {
+            let completed = state
+                .finish_transition(
+                    ticket.id(),
+                    ConnectionPhase::Connected,
+                    format!("{} is active", target.label),
+                )
+                .await;
+            if completed {
+                Ok(Some(target))
+            } else {
+                Err(ticket.cancellation_error())
+            }
+        }
+        Err(err) => {
+            let completed = if crate::transition::is_cancelled(&err) {
+                state
+                    .finish_transition(
+                        ticket.id(),
+                        ConnectionPhase::Cancelled,
+                        "Connection request cancelled",
+                    )
+                    .await
+            } else {
+                state
+                    .finish_transition(ticket.id(), ConnectionPhase::Failed, err.to_string())
+                    .await
+            };
+            if !completed && ticket.is_cancelled() {
+                return Err(ticket.cancellation_error());
+            }
+            Err(err)
         }
     }
-    Ok(state.runtime.read().await.active_egress.clone())
 }
 
-pub async fn activate_direct(state: &AppState, message: &str) {
+pub async fn activate_direct(
+    state: &AppState,
+    message: &str,
+    ticket: &crate::transition::TransitionTicket,
+) -> anyhow::Result<()> {
+    let Some(_commit_guard) = state.transitions.guard_current(ticket.id()).await else {
+        return Err(ticket.cancellation_error());
+    };
     *state.egress_route.write().await = EgressRoute::Direct;
     let active = ActiveEgress {
         since: crate::store::unix_now(),
@@ -130,13 +256,27 @@ pub async fn activate_direct(state: &AppState, message: &str) {
         crate::store::save_runtime(&state.cfg, &runtime).await.ok();
     }
     state.log("INFO", "egress", message).await;
+    Ok(())
 }
 
-pub async fn block(state: &AppState, provider: ProviderId, label: String, reason: String) {
+pub async fn block_if_active_session(
+    state: &AppState,
+    provider: ProviderId,
+    operation_id: u64,
+    label: String,
+    reason: String,
+) {
+    let _guard = state.connect_lock.lock().await;
+    let mut runtime = state.runtime.write().await;
+    if runtime.active_egress.provider != provider
+        || !runtime.egress_ready
+        || runtime.connection.operation_id != operation_id
+    {
+        return;
+    }
     *state.egress_route.write().await = EgressRoute::Blocked {
         reason: reason.clone(),
     };
-    let mut runtime = state.runtime.write().await;
     runtime.active_node_id = None;
     runtime.active_egress = ActiveEgress {
         provider,
@@ -146,7 +286,12 @@ pub async fn block(state: &AppState, provider: ProviderId, label: String, reason
         since: crate::store::unix_now(),
     };
     runtime.egress_ready = false;
-    runtime.last_message = reason;
+    runtime.connecting = false;
+    runtime.last_message = reason.clone();
+    runtime.connection.phase = ConnectionPhase::Failed;
+    runtime.connection.message = reason;
+    runtime.connection.cancellable = false;
+    runtime.connection.updated_at = crate::store::unix_now();
     crate::store::save_runtime(&state.cfg, &runtime).await.ok();
 }
 

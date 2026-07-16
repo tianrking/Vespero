@@ -15,6 +15,8 @@ struct ErrorResponse {
     ok: bool,
     #[schema(example = "unauthorized")]
     error: String,
+    #[schema(example = true)]
+    cancelled: Option<bool>,
 }
 
 #[derive(ToSchema)]
@@ -156,6 +158,7 @@ fn current_egress() {}
     responses(
         (status = 200, description = "Route activated", body = SelectEgressResponse),
         (status = 401, description = "Missing or invalid control password", body = ErrorResponse),
+        (status = 409, description = "Request superseded by a newer route selection", body = ErrorResponse),
         (status = 502, description = "Provider could not be activated", body = ErrorResponse)
     )
 )]
@@ -297,6 +300,7 @@ fn refresh() {}
     responses(
         (status = 200, description = "Selected node activated", body = AutoConnectResponse),
         (status = 401, description = "Missing or invalid control password", body = ErrorResponse),
+        (status = 409, description = "Request superseded by a newer route selection", body = ErrorResponse),
         (status = 404, description = "No candidate matched the policy", body = ErrorResponse),
         (status = 502, description = "Selected node could not be activated", body = ErrorResponse)
     )
@@ -312,6 +316,7 @@ fn autoconnect() {}
     responses(
         (status = 200, description = "Node activated", body = SelectEgressResponse),
         (status = 401, description = "Missing or invalid control password", body = ErrorResponse),
+        (status = 409, description = "Request superseded by a newer route selection", body = ErrorResponse),
         (status = 502, description = "Node could not be activated", body = ErrorResponse)
     )
 )]
@@ -325,6 +330,7 @@ fn connect() {}
     responses(
         (status = 200, description = "Direct route activated", body = SelectEgressResponse),
         (status = 401, description = "Missing or invalid control password", body = ErrorResponse),
+        (status = 409, description = "Request superseded by a newer route selection", body = ErrorResponse),
         (status = 500, description = "Direct route could not be restored", body = ErrorResponse)
     )
 )]
@@ -364,6 +370,8 @@ fn disconnect() {}
         crate::model::Node,
         crate::model::NodeStatus,
         crate::model::RuntimeStatus,
+        crate::model::ConnectionPhase,
+        crate::model::ConnectionProgress,
         crate::model::Diagnosis,
         crate::model::ConnectRequest,
         crate::model::NodeTestBatchRequest,

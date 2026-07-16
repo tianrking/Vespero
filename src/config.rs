@@ -151,6 +151,10 @@ impl Config {
         self.data_dir.join("openvpn_auth.txt")
     }
 
+    pub fn openvpn_pid_file(&self) -> PathBuf {
+        self.data_dir.join("openvpn.pid")
+    }
+
     /// P2-1: on-disk cache for enriched IP geo/ASN info.
     pub fn ip_cache_file(&self) -> PathBuf {
         self.data_dir.join("ip_cache.json")
