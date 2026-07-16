@@ -91,10 +91,12 @@ fi
 mkdir -p /opt/vespero/data /opt/vespero/web
 chmod 700 /opt/vespero/data || true
 
-if command -v systemctl >/dev/null 2>&1; then
-  systemctl daemon-reload
+if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+  systemctl daemon-reload || true
   systemctl enable vespero.service >/dev/null 2>&1 || true
   systemctl restart vespero.service || true
+else
+  echo "systemd is not running; vespero.service was installed but not started."
 fi
 
 echo "Véspero installed."
@@ -107,7 +109,7 @@ cat > "$BUILD_DIR/DEBIAN/prerm" <<'EOF'
 #!/usr/bin/env bash
 set -e
 if [ "${1:-}" = "remove" ] || [ "${1:-}" = "deconfigure" ]; then
-  if command -v systemctl >/dev/null 2>&1; then
+  if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
     systemctl stop vespero.service >/dev/null 2>&1 || true
   fi
 fi
@@ -116,7 +118,7 @@ EOF
 cat > "$BUILD_DIR/DEBIAN/postrm" <<'EOF'
 #!/usr/bin/env bash
 set -e
-if command -v systemctl >/dev/null 2>&1; then
+if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
   systemctl daemon-reload || true
 fi
 if [ "${1:-}" = "purge" ]; then
