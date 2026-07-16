@@ -35,7 +35,11 @@ fi
 cd "$ROOT_DIR"
 
 echo "Building React management console..."
-(cd "$ROOT_DIR/web" && npm install && npm run build)
+if [ -f "$ROOT_DIR/web/package-lock.json" ]; then
+  (cd "$ROOT_DIR/web" && npm ci && npm run build)
+else
+  (cd "$ROOT_DIR/web" && npm install && npm run build)
+fi
 
 echo "Building Véspero backend..."
 cargo build --release
