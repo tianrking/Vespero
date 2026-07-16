@@ -1,8 +1,9 @@
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ProviderId {
     #[default]
@@ -11,7 +12,7 @@ pub enum ProviderId {
     Tor,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct ActiveEgress {
     pub provider: ProviderId,
     pub label: String,
@@ -34,7 +35,7 @@ impl Default for ActiveEgress {
     }
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct ProviderDescriptor {
     pub id: ProviderId,
     pub name: &'static str,
@@ -48,7 +49,7 @@ pub struct ProviderDescriptor {
     pub tcp_only: bool,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, ToSchema)]
 pub struct SelectEgressRequest {
     pub provider: ProviderId,
     #[serde(default)]
@@ -57,7 +58,7 @@ pub struct SelectEgressRequest {
     pub country: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct Node {
     pub id: String,
     pub country: String,
@@ -72,6 +73,7 @@ pub struct Node {
     pub speed: i64,
     pub sessions: i64,
     pub config_text: String,
+    #[schema(value_type = Option<u64>)]
     pub latency_ms: Option<u128>,
     pub status: NodeStatus,
     pub last_error: Option<String>,
@@ -93,7 +95,7 @@ pub struct Node {
     pub quality: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum NodeStatus {
     New,
@@ -102,7 +104,7 @@ pub enum NodeStatus {
     Active,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct RuntimeStatus {
     pub active_node_id: Option<String>,
     pub connecting: bool,
@@ -150,7 +152,7 @@ fn default_true() -> bool {
 }
 
 /// P2-3: a structured, code-tagged diagnosis surfaced to the UI in place of raw error strings.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct Diagnosis {
     pub code: i32,
     pub tag: String,
@@ -178,17 +180,17 @@ pub struct CachedIpInfo {
     pub cached_at: i64,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 pub struct ConnectRequest {
     pub id: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 pub struct NodeTestBatchRequest {
     pub ids: Vec<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct GatewaySettings {
     pub connection_enabled: bool,
     pub route_mode: RouteMode,
@@ -215,7 +217,7 @@ impl Default for GatewaySettings {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum RouteMode {
     Auto,
@@ -224,7 +226,7 @@ pub enum RouteMode {
     Favorites,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum RouteIpType {
     #[default]
@@ -233,12 +235,12 @@ pub enum RouteIpType {
     Hosting,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, ToSchema)]
 pub struct FavoriteRequest {
     pub id: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct LogEntry {
     pub ts: i64,
     pub level: String,
@@ -246,10 +248,11 @@ pub struct LogEntry {
     pub message: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]
 pub struct NodeTestResult {
     pub id: String,
     pub ok: bool,
+    #[schema(value_type = Option<u64>)]
     pub latency_ms: Option<u128>,
     pub message: String,
 }

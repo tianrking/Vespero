@@ -5,7 +5,7 @@ edition = "2024"
 
 [dependencies]
 anyhow = "1"
-axum = "0.7"
+axum = "0.8"
 base64 = "0.22"
 csv = "1"
 futures = "0.3"
@@ -17,6 +17,8 @@ serde_json = "1"
 socket2 = "0.5"
 subtle = "2"
 tokio = { version = "1", features = ["full"] }
-tower-http = { version = "0.5", features = ["fs", "trace"] }
+tower-http = { version = "0.6", features = ["fs", "trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+utoipa = "5"
+utoipa-swagger-ui = { version = "9", default-features = false, features = ["axum", "debug-embed", "vendored"] }

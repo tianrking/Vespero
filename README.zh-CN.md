@@ -68,6 +68,8 @@ ssh -L 18081:127.0.0.1:18081 root@你的VPS
 ```
 
 - 控制台：`http://127.0.0.1:18081`
+- 交互式 API 文档：`http://127.0.0.1:18081/docs`
+- OpenAPI 文档：`http://127.0.0.1:18081/openapi.json`
 - 固定 relay：`socks5://127.0.0.1:19080` 或 `http://127.0.0.1:19080`
 - 配置：`/etc/default/vespero`
 - 服务：`vespero.service`
@@ -101,7 +103,7 @@ proxies:
 
 ## 用 API 选择出口
 
-受保护接口使用 `Authorization: Bearer <token>`。
+受保护接口使用 `Authorization: Bearer <token>`。内置 Swagger UI 位于 `/docs`，会列出全部控制接口，并可直接发送调试请求。点击 **Authorize**，只粘贴 token 本身（不要加 `Bearer ` 前缀），随后使用 **Try it out** 即可。供 Agent、SDK 生成器和外部自动化读取的 OpenAPI 3.1 文档位于 `/openapi.json`。
 
 ```bash
 # 查看 Provider 与本机依赖是否可用

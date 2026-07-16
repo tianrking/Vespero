@@ -1,3 +1,4 @@
+mod api_docs;
 mod catalog;
 mod config;
 mod diagnostics;

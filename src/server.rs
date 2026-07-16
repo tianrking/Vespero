@@ -22,6 +22,7 @@ use crate::{
 pub fn router(state: AppState) -> Router {
     let web_dir = state.cfg.web_dir.clone();
     Router::new()
+        .merge(crate::api_docs::swagger_ui())
         .route("/api/status", get(status))
         .route("/api/providers", get(providers))
         .route("/api/egress", get(current_egress))

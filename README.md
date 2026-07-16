@@ -68,6 +68,8 @@ ssh -L 18081:127.0.0.1:18081 root@YOUR_VPS
 ```
 
 - Console: `http://127.0.0.1:18081`
+- Interactive API docs: `http://127.0.0.1:18081/docs`
+- OpenAPI document: `http://127.0.0.1:18081/openapi.json`
 - Stable relay: `socks5://127.0.0.1:19080` or `http://127.0.0.1:19080`
 - Config: `/etc/default/vespero`
 - Service: `vespero.service`
@@ -101,7 +103,11 @@ Your downstream client continues connecting to sing-box or Mihomo exactly as bef
 
 ## Control it by API
 
-All protected calls accept `Authorization: Bearer <token>`.
+All protected calls accept `Authorization: Bearer <token>`. The built-in Swagger UI at
+`/docs` lists every control endpoint and can execute requests directly. Click
+**Authorize**, paste the token itself without the `Bearer ` prefix, then use **Try it out**.
+The machine-readable OpenAPI 3.1 document is available at `/openapi.json` for agents,
+SDK generation, and external automation.
 
 ```bash
 # Discover providers and whether their local binaries are available
