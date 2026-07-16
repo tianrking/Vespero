@@ -74,7 +74,17 @@ ssh -L 18081:127.0.0.1:18081 root@你的VPS
 - 配置：`/etc/default/vespero`
 - 服务：`vespero.service`
 
-安装脚本会输出随机控制令牌。不要把控制端口或无鉴权 relay 直接暴露到公网。
+安装脚本会把随机控制令牌保存在仅 root 可读的 `/etc/default/vespero`。需要时运行 `sudo grep '^VESPERO_TOKEN=' /etc/default/vespero` 读取。不要把无鉴权 relay 直接暴露到公网。
+
+### 通过 HTTPS 端口公开控制面
+
+如果 VPS 已有 Nginx 和 Let's Encrypt 证书，可以只公开带令牌鉴权的网页/API，而不公开 relay：
+
+```bash
+sudo VESPERO_PUBLIC_PORT=18443 bash scripts/install-nginx-control.sh control.example.com
+```
+
+访问 `https://control.example.com:18443`。Véspero 仍监听 `127.0.0.1:18081`，由 Nginx 在公网端口终止 TLS。relay 继续保持在 `127.0.0.1:19080`，避免服务器成为无鉴权的公开代理。
 
 ## 接到 sing-box 或 Mihomo 后面
 

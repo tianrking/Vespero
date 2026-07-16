@@ -76,6 +76,16 @@ ssh -L 18081:127.0.0.1:18081 root@YOUR_VPS
 
 The installer stores the generated control token in the root-only configuration file. Read it when needed with `sudo grep '^VESPERO_TOKEN=' /etc/default/vespero`. Do not expose the control port or an unauthenticated relay directly to the Internet.
 
+### Publish the control plane on an HTTPS port
+
+If Nginx and a Let's Encrypt certificate already exist on the VPS, publish the token-protected web UI/API without exposing the relay:
+
+```bash
+sudo VESPERO_PUBLIC_PORT=18443 bash scripts/install-nginx-control.sh control.example.com
+```
+
+Open `https://control.example.com:18443`. Véspero remains on `127.0.0.1:18081`; Nginx terminates TLS on the public port. The relay remains private on `127.0.0.1:19080` so the server cannot become an unauthenticated open proxy.
+
 ## Put it behind sing-box or Mihomo
 
 sing-box outbound:
