@@ -31,9 +31,7 @@ jobs:
       - uses: actions/checkout@v6
 
       - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential ca-certificates curl openvpn iproute2 iptables
+        run: bash scripts/ci-apt-install.sh build-essential ca-certificates curl openvpn iproute2 iptables
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -92,9 +90,7 @@ jobs:
       - uses: actions/checkout@v6
 
       - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential ca-certificates curl dpkg-dev openvpn tor iproute2 iptables
+        run: bash scripts/ci-apt-install.sh build-essential ca-certificates curl dpkg-dev openvpn tor iproute2 iptables
 
       - uses: dtolnay/rust-toolchain@stable
 
