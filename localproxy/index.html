@@ -1,0 +1,97 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vespero · 节点选择</title>
+<link rel="stylesheet" href="/flags.css"><style>
+*{box-sizing:border-box}body{margin:5vh auto;padding:0 20px;max-width:840px;background:#f3f6f7;color:#142e38;font:15px/1.6 system-ui,sans-serif}
+header,section,article{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{font-size:22px;font-weight:700;margin-bottom:24px}small{font-size:13px;font-weight:500;color:#59717a}
+section{background:#11343d;padding:24px;color:white;border-radius:16px}section small{color:#a9c9c9;display:block}b{font:600 19px monospace}strong{color:#8ae4bd}
+input,button{font:inherit;border:1px solid #cadadb;background:white;color:inherit;padding:7px 14px;border-radius:9px}button{cursor:pointer}button:hover,button.on{background:#126859;color:white}
+article{margin:24px 0 12px}input{width:160px}main{background:white;border-radius:14px;padding:0 18px}main article{margin:0;padding:12px 0;border-bottom:1px solid #e7eeef}code{font-size:16px}footer{margin:16px 0;color:#587079}
+nav{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:18px}nav button{font-size:14px;padding:6px 11px}input{width:220px;max-width:100%}#list span{min-width:130px}#list code{flex:1}#empty{padding:24px;color:#59717a;text-align:center}h3{margin:0}#entry .vpFlag{margin-bottom:3px}
+@media(max-width:550px){#list article{display:grid;grid-template-columns:1fr auto;gap:3px}#list button{grid-column:2;grid-row:1/4}#list code{grid-column:1}section{gap:20px}}
+#source{display:block;margin:0 0 12px}#list small{min-width:72px;font-variant-numeric:tabular-nums}
+</style>
+<header>Vespero <small id="address"></small></header>
+<section><div><small>连接状态</small><strong id="msg"></strong></div><div><small>VPN Gate 入口</small><b id="entry"></b></div><div><small>实际出口 IP</small><b id="exit"></b></div><div title="经隧道请求 api.ipify.org 的完整耗时"><small>隧道 HTTPS 耗时</small><b id="timing">—</b><small id="checked"></small></div></section>
+<article><h3 id="title">节点</h3><input id="filter" type="search" placeholder="搜索国家、代码或 IP" aria-label="搜索国家、代码或 IP"><button id="sort" aria-pressed="false">按延迟排序</button><button id="auto">自动选择</button></article>
+<small id="source"></small><nav id="countries" aria-label="国家索引"></nav><main id="list"></main><footer>国旗按 VPN Gate 入口所在地显示。筛选不会切换连接。切换会断开现有连接。手动选择后只重试该节点。多个入口可能共用同一出口。</footer>
+<script>
+const el=id=>document.getElementById(id)
+el('address').textContent='HTTP 代理  '+location.host
+let state={},last='',busy=false
+let fastest=false
+el("sort").onclick=()=>{fastest=!fastest;el("sort").setAttribute("aria-pressed",String(fastest));el("sort").className=fastest?"on":"";el("sort").textContent=fastest?"延迟优先 ↑":"按延迟排序";render()}
+let region=''
+const zh=new Intl.DisplayNames(['zh-CN'],{type:'region'})
+const en=new Intl.DisplayNames(['en'],{type:'region'})
+function flag(code){
+ const icon=document.createElement('i')
+ icon.className='vpFlag f'+code
+ icon.setAttribute('aria-hidden','true')
+ return icon
+}
+function render(){
+ const s=state, regions=s.Regions||{}, nodes=s.Nodes||[]
+ const current=s.Entry||s.Selected, code=regions[current]||(s.Entry?s.Country:'')
+ el('msg').textContent=s.Message||'正在加载'
+ el('entry').replaceChildren(...(code?[flag(code)]:[]),current||'—')
+ el('exit').textContent=s.Exit||'—'
+ el('auto').className=s.Selected?'':'on'
+ el('auto').textContent='自动选择 · '+(s.AutoCountry||'JP')
+ const q=el('filter').value.trim().toLowerCase()
+ const ping=s.PingMS||{}
+ el("timing").textContent=s.HTTPSMS?s.HTTPSMS+" ms":"—"
+ el("checked").textContent=s.CheckedAt?new Date(s.CheckedAt).toLocaleTimeString()+" 实测":""
+ el("source").textContent="VPN Gate 公布的 Ping · "+(s.CatalogAt?new Date(s.CatalogAt).toLocaleTimeString()+" 更新目录":"等待更新")
+ const key=JSON.stringify([q,region,nodes,regions,s.Selected,s.Entry,ping,fastest])
+ if(key===last)return
+ last=key
+ const counts={}
+ for(const ip of nodes){const cc=regions[ip];if(cc)counts[cc]=(counts[cc]||0)+1}
+ if(region&&!counts[region])region=''
+ const codes=Object.keys(counts).sort()
+ el('countries').replaceChildren(...['',...codes].map(cc=>{
+ const b=document.createElement('button')
+ if(cc)b.append(flag(cc))
+ b.append(cc?zh.of(cc)+' '+cc+' · '+counts[cc]:'全部 · '+nodes.length)
+ b.className=region===cc?'on':''
+ b.setAttribute('aria-pressed',String(region===cc))
+ b.onclick=()=>{region=cc;el('filter').value='';render()}
+ return b
+ }))
+ const ips=nodes.filter(ip=>{
+ const cc=regions[ip]
+ return (!region||cc===region)&&[ip,cc,cc&&zh.of(cc),cc&&en.of(cc)].join(' ').toLowerCase().includes(q)
+ })
+ if(fastest)ips.sort((a,b)=>(ping[a]||Infinity)-(ping[b]||Infinity))
+ el('title').textContent='节点 · '+ips.length
+ el('list').replaceChildren(...ips.map(ip=>{
+ const row=document.createElement('article'),addr=document.createElement('code'),button=document.createElement('button')
+ const cc=regions[ip],name=document.createElement('span')
+ if(cc)name.append(flag(cc),zh.of(cc)+' '+cc)
+ addr.textContent=ip
+ button.textContent=ip===s.Selected?'重新连接':ip===s.Entry?'固定此节点':'连接'
+ if(ip===s.Entry)button.className='on'
+ button.onclick=()=>choose(ip)
+ const ms=document.createElement("small")
+ ms.textContent=ping[ip]?ping[ip]+" ms":"暂无数据"
+ row.append(name,addr,ms,button);return row
+ }))
+ if(!ips.length){
+ const note=document.createElement('div');note.id='empty'
+ note.textContent=nodes.length?'没有匹配的节点，请切换国家或清空搜索。':'正在获取节点目录…'
+ el('list').append(note)
+ }
+}
+async function update(){
+ try{const r=await fetch('/status');state=await r.json();render()}catch{el('msg').textContent='服务不可用';el('exit').textContent='—'}
+}
+async function choose(ip){
+ if(busy)return
+ busy=true
+ try{const r=await fetch('/select?ip='+encodeURIComponent(ip),{method:'POST',headers:{'X-Vespero':'1'}});if(!r.ok)throw Error();await update()}catch{el('msg').textContent='切换失败，请刷新'}finally{busy=false}
+}
+el('auto').onclick=()=>choose('auto')
+el('filter').oninput=render
+update();setInterval(update,2000)
+</script></html>

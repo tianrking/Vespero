@@ -23,6 +23,7 @@ import {
   Terminal,
   Wifi
 } from "lucide-react";
+import "../../localproxy/flags.css";
 import "./styles.css";
 
 type NodeStatus = "new" | "available" | "failed" | "active";
@@ -158,6 +159,123 @@ const emptySettings: Settings = {
   routing_ip_type: "all"
 };
 
+const zhRegion = new Intl.DisplayNames(["zh-CN"], { type: "region" });
+const enRegion = new Intl.DisplayNames(["en"], { type: "region" });
+function RegionFlag({ code }: { code: string }) {
+  return code ? <i className={"vpFlag f" + code} aria-hidden="true" /> : null;
+}
+type LocalStatus = {
+  PingMS?: Record<string, number>; CatalogAt: number; HTTPSMS: number; CheckedAt: number;
+  Regions?: Record<string, string>; AutoCountry: string;
+  Selected: string; Entry: string; Exit: string; Country: string;
+  Nodes: string[] | null; Message: string;
+};
+
+function LocalProxy({ request }: { request: <T>(path: string, init?: RequestInit) => Promise<T> }) {
+  const [data, setData] = React.useState<LocalStatus>();
+  const [error, setError] = React.useState("");
+  const [fastest, setFastest] = React.useState(false);
+  const [region, setRegion] = React.useState("");
+  const [query, setQuery] = React.useState("");
+  const [expanded, setExpanded] = React.useState(false);
+  const [pending, setPending] = React.useState(false);
+  const path = "/api/local-proxy";
+  React.useEffect(() => {
+    let stopped = false;
+    let timer: number;
+    async function refresh() {
+      try {
+        const result = await request<LocalStatus>(path);
+        if (!stopped) setData(result);
+      } catch {
+        if (!stopped) setData(undefined);
+      } finally {
+        if (!stopped) timer = window.setTimeout(refresh, 3000);
+      }
+    }
+    refresh();
+    return () => { stopped = true; window.clearTimeout(timer); };
+  }, [request, pending]);
+
+  async function connect(ip: string) {
+    setPending(true);
+    setError("");
+    try {
+      await request(path, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ip }),
+      });
+
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "切换失败");
+    } finally { setPending(false); }
+  }
+
+  const nodes = data?.Nodes || [];
+  const ping = data?.PingMS || {};
+  const countryOf = (ip: string) => data?.Regions?.[ip] || data?.Country || "";
+  const counts = new Map<string, number>();
+  for (const ip of nodes) {
+    const cc = countryOf(ip);
+    if (cc) counts.set(cc, (counts.get(cc) || 0) + 1);
+  }
+  const results = nodes.filter(ip => {
+    const cc = countryOf(ip);
+    return (!region || region === cc) && [ip, cc, cc && zhRegion.of(cc), cc && enRegion.of(cc)]
+      .join(" ").toLowerCase().includes(query.trim().toLowerCase());
+  });
+
+  if (fastest) results.sort((a,b) => (ping[a] || Infinity) - (ping[b] || Infinity));
+
+  return (
+    <section className="localProxy" aria-label="独立 HTTP 代理">
+      <div><strong><Cable size={16} /> 独立 HTTP 代理</strong><code>127.0.0.1:8888</code></div>
+      {data ? <>
+        <div><small><RegionFlag code={countryOf(data.Entry || data.Selected)} />
+          {countryOf(data.Entry || data.Selected)} · {data.Message}</small>
+          <span>入口 {data.Entry || data.Selected || "—"}　出口 {data.Exit || "—"}</span>
+          <small title="经隧道请求 api.ipify.org 的完整耗时">隧道 HTTPS 耗时 {data.HTTPSMS ? data.HTTPSMS + " ms · " + new Date(data.CheckedAt).toLocaleTimeString() + " 实测" : "—"}</small></div>
+        <button aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          {expanded ? "收起节点" : "选择节点"} · {counts.size} 个国家和地区
+        </button>
+        {expanded && <div className="localDirectory">
+          <div className="localSearch">
+            <input type="search" aria-label="搜索国家、代码或 IP" placeholder="搜索国家、代码或 IP"
+              value={query} onChange={e => setQuery(e.target.value)} />
+            <span>{results.length} 个节点</span>
+            <button aria-pressed={fastest} onClick={() => setFastest(!fastest)}>{fastest ? "延迟优先 ↑" : "按延迟排序"}</button>
+            <button disabled={pending} onClick={() => connect("auto")}>自动选择 · {data.AutoCountry || "JP"}</button>
+          </div>
+          <nav aria-label="国家索引">
+            {["", ...Array.from(counts.keys()).sort()].map(cc => (
+              <button key={cc} aria-pressed={region === cc} onClick={() => { setRegion(cc); setQuery(""); }}>
+                <RegionFlag code={cc} />{cc ? zhRegion.of(cc) + " " + cc : "全部"} · {cc ? counts.get(cc) : nodes.length}
+              </button>
+            ))}
+          </nav>
+          <small>VPN Gate 公布的 Ping · {data.CatalogAt ? new Date(data.CatalogAt).toLocaleTimeString() + " 更新目录" : "等待更新"}</small>
+          <div className="localRows">
+            {results.map(ip => {
+              const cc = countryOf(ip);
+              return <div key={ip}>
+                <span><RegionFlag code={cc} />{cc && zhRegion.of(cc)} {cc}</span>
+                <code>{ip}</code>
+                <small>{ping[ip] ? ping[ip] + " ms" : "暂无数据"}</small>
+                <button disabled={pending} onClick={() => connect(ip)}>
+                  {ip === data.Selected ? "重新连接" : ip === data.Entry ? "固定此节点" : "连接"}
+                </button>
+              </div>;
+            })}
+            {!results.length && <p>没有匹配的节点，请切换国家或清空搜索。</p>}
+          </div>
+          <small>国旗表示 VPN Gate 入口所在地。筛选不切换连接。</small>
+        </div>}
+      </> : <span>独立代理未连接 · 可单独启动 vespero-local</span>}
+      {error && <small role="alert">{error}</small>}
+    </section>
+  );
+}
+
 function App() {
   const torCountryId = React.useId();
   const [token, setToken] = React.useState(localStorage.getItem("vespero_token") || localStorage.getItem("vgl_token") || "");
@@ -225,12 +343,6 @@ function App() {
   }, [request]);
 
   React.useEffect(() => {
-    if (!token) {
-      resetControlData();
-      setNotice("Enter the control password to continue");
-      setAuthState("error");
-      return;
-    }
     setAuthState("unknown");
     loadAll()
       .then((statusData) => setNotice(statusData.last_message || "Ready"))
@@ -251,7 +363,7 @@ function App() {
     busy === "disconnect";
 
   React.useEffect(() => {
-    if (!token || authState !== "ok") return;
+    if (authState !== "ok") return;
     let disposed = false;
     let polling = false;
     const poll = async () => {
@@ -582,6 +694,8 @@ function App() {
             <small>{authState !== "ok" ? "Enter the control password above" : status?.connecting ? status.connection.message : status?.egress_ready === false ? status.last_message : activeEgress?.provider === "vpngate" ? activeNode?.remote_host : activeEgress?.provider === "tor" ? "Tor SOCKS upstream · TCP" : "Host network"}</small>
           </div>
         </section>
+
+        {authState === "ok" && <LocalProxy request={request} />}
 
         {authState === "ok" && status?.connection ? (
           <ConnectionJourney

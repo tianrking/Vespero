@@ -24,6 +24,7 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .merge(crate::api_docs::swagger_ui())
         .route("/api/status", get(status))
+        .route("/api/local-proxy", get(local_status).post(local_select))
         .route("/api/providers", get(providers))
         .route("/api/egress", get(current_egress))
         .route("/api/egress/select", post(select_egress))
@@ -42,6 +43,84 @@ pub fn router(state: AppState) -> Router {
         .layer(TraceLayer::new_for_http())
         .with_state(state)
         .fallback_service(ServeDir::new(web_dir).append_index_html_on_directories(true))
+}
+
+// Only expose the companion on a loopback control server. Never forward
+// console credentials, environment proxies or redirects to the companion.
+async fn local_status(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> axum::response::Response {
+    local_request(&state, &headers, None).await
+}
+
+#[derive(serde::Deserialize)]
+struct LocalSelection {
+    ip: String,
+}
+
+async fn local_select(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(selection): Json<LocalSelection>,
+) -> axum::response::Response {
+    local_request(&state, &headers, Some(selection.ip)).await
+}
+
+async fn local_request(
+    state: &AppState,
+    headers: &HeaderMap,
+    ip: Option<String>,
+) -> axum::response::Response {
+    if !state.cfg.control_addr.ip().is_loopback() || authorize(state, headers).is_err() {
+        return unauthorized_response();
+    }
+    let unavailable = || {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"error":"Start vespero-local on port 8888"})),
+        )
+            .into_response()
+    };
+    let Ok(client) = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(3))
+        .build()
+    else {
+        return unavailable();
+    };
+    if let Some(ip) = ip {
+        if ip != "auto" && ip.parse::<std::net::Ipv4Addr>().is_err() {
+            return (StatusCode::BAD_REQUEST, Json(json!({"error":"Invalid IP"}))).into_response();
+        }
+        return match client
+            .post("http://127.0.0.1:8888/select")
+            .query(&[("ip", ip)])
+            .header("X-Vespero", "1")
+            .send()
+            .await
+        {
+            Ok(res) if res.status() == StatusCode::ACCEPTED => {
+                Json(json!({"ok":true})).into_response()
+            }
+            Ok(res) if res.status() == StatusCode::BAD_REQUEST => (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error":"Node no longer available"})),
+            )
+                .into_response(),
+            _ => unavailable(),
+        };
+    }
+    if let Ok(res) = client.get("http://127.0.0.1:8888/status").send().await
+        && res.status().is_success()
+        && let Ok(body) = res.json::<serde_json::Value>().await
+        && body["Message"].is_string()
+        && body["Country"].is_string()
+    {
+        return Json(body).into_response();
+    }
+    unavailable()
 }
 
 async fn status(State(state): State<AppState>, headers: HeaderMap) -> impl IntoResponse {

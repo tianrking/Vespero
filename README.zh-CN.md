@@ -256,3 +256,15 @@ sudo VESPERO_REQUIRE_HYSTERIA=on ./scripts/live-ubuntu-check.sh
 <div align="center">
   <em>Véspero 不要求客户端迁徙。<br>它改变连接之外的天空。</em>
 </div>
+
+## Windows、macOS 和 Linux 独立代理
+
+Windows 运行 [vespero-local.cmd](vespero-local.cmd)，macOS 和 Linux 在 localproxy 目录运行 `go run ./build` 后启动 `../target/vespero-local`。[构建与浏览器使用说明](localproxy/README.md)。
+
+### 同时使用原控制台和独立代理
+
+在仓库根目录启动原 Rust 服务和独立代理两个进程。Windows 首次使用需先构建 web 前端和 Rust 服务。构建后在两个终端分别运行 `target\debug\vespero.exe` 和 `vespero-local.cmd`。
+
+- 打开 http://127.0.0.1:18081/ 查看原控制台。原 Direct、VPNGate 和 Tor 控件管理 19080 转发端口，原 VPNGate 路由功能仍依赖 Linux 环境。
+- 浏览器设置 HTTP 代理 127.0.0.1:8888，在原控制台「独立 HTTP 代理」面板选择节点。建议让 127.0.0.1 绕过浏览器代理以访问 18081。
+- 原控制台仅在绑定回环地址时提供独立代理管理接口。也可以访问 http://127.0.0.1:8888/ 单独操作。
