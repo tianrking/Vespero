@@ -20,5 +20,5 @@ tokio = { version = "1", features = ["full"] }
 tower-http = { version = "0.6", features = ["fs", "trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-utoipa = "5"
-utoipa-swagger-ui = { version = "9", default-features = false, features = ["axum", "debug-embed", "vendored"] }
+utoipa = "6"
+utoipa-swagger-ui = { version = "10.0.2", default-features = false, features = ["axum", "vendored"] }
