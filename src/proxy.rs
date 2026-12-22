@@ -2,14 +2,14 @@ use std::{
     io,
     net::{IpAddr, SocketAddr, TcpStream as StdTcpStream},
     sync::Arc,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, bail};
 use base64::Engine;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional},
-    net::{TcpListener, TcpStream},
+    net::{TcpListener, TcpStream, lookup_host},
     sync::Semaphore,
 };
 use tracing::{debug, info, warn};
@@ -341,7 +341,7 @@ async fn connect_via_egress(
 ) -> anyhow::Result<TcpStream> {
     let route = opts.egress_route.read().await.clone();
     match route {
-        EgressRoute::Direct => Ok(TcpStream::connect((host, port)).await?),
+        EgressRoute::Direct => connect_direct(host, port).await,
         EgressRoute::Interface {
             device,
             dns_over_tunnel,
@@ -358,6 +358,113 @@ async fn connect_via_egress(
         EgressRoute::Socks5 { server } => connect_via_socks5(server, host, port).await,
         EgressRoute::Blocked { reason } => bail!("egress is not ready: {reason}"),
     }
+}
+
+const DIRECT_RESOLVE_TIMEOUT: Duration = Duration::from_secs(5);
+const DIRECT_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(4);
+const DIRECT_CONNECT_TOTAL_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Returns true for RFC 6052 (`64:ff9b::/96`) and RFC 8215 (`64:ff9b:1::/48`)
+/// NAT64 synthesized IPv6 addresses.
+fn is_nat64_address(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V6(v6) => {
+            let s = v6.segments();
+            (s[0] == 0x0064 && s[1] == 0xff9b && s[2] == 0 && s[3] == 0 && s[4] == 0 && s[5] == 0)
+                || (s[0] == 0x0064 && s[1] == 0xff9b && s[2] == 0x0001)
+        }
+        IpAddr::V4(_) => false,
+    }
+}
+
+/// Orders resolved addresses for direct egress so that:
+/// 1. Non-NAT64 addresses are tried before NAT64 synthesized addresses
+///    (`64:ff9b::/96`, `64:ff9b:1::/48`), preventing hangs when a resolver
+///    emits DNS64 records without a working NAT64 gateway.
+/// 2. IPv4 and non-NAT64 IPv6 addresses are interleaved starting with the
+///    first returned family so unreachable families fail over quickly.
+/// 3. NAT64 addresses are kept as fallbacks for genuine NAT64-only hosts.
+fn order_direct_addrs(addrs: Vec<SocketAddr>) -> Vec<SocketAddr> {
+    let mut preferred_v4 = Vec::new();
+    let mut preferred_v6 = Vec::new();
+    let mut nat64_fallback = Vec::new();
+    let mut first_preferred_is_v4: Option<bool> = None;
+
+    for addr in addrs {
+        if is_nat64_address(addr.ip()) {
+            nat64_fallback.push(addr);
+        } else if addr.is_ipv4() {
+            first_preferred_is_v4.get_or_insert(true);
+            preferred_v4.push(addr);
+        } else {
+            first_preferred_is_v4.get_or_insert(false);
+            preferred_v6.push(addr);
+        }
+    }
+
+    let mut ordered = Vec::with_capacity(
+        preferred_v4.len() + preferred_v6.len() + nat64_fallback.len(),
+    );
+    let mut v4_iter = preferred_v4.into_iter();
+    let mut v6_iter = preferred_v6.into_iter();
+    let start_v4 = first_preferred_is_v4.unwrap_or(true);
+    loop {
+        let (first, second) = if start_v4 {
+            (v4_iter.next(), v6_iter.next())
+        } else {
+            (v6_iter.next(), v4_iter.next())
+        };
+        if first.is_none() && second.is_none() {
+            break;
+        }
+        if let Some(a) = first {
+            ordered.push(a);
+        }
+        if let Some(a) = second {
+            ordered.push(a);
+        }
+    }
+    ordered.extend(nat64_fallback);
+    ordered
+}
+
+async fn connect_direct(host: &str, port: u16) -> anyhow::Result<TcpStream> {
+    let resolved: Vec<SocketAddr> =
+        tokio::time::timeout(DIRECT_RESOLVE_TIMEOUT, lookup_host((host, port)))
+            .await
+            .with_context(|| format!("DNS lookup timed out for {host}:{port}"))?
+            .with_context(|| format!("DNS lookup failed for {host}:{port}"))?
+            .collect();
+    if resolved.is_empty() {
+        bail!("no address resolved for {host}:{port}");
+    }
+    connect_direct_addrs(&order_direct_addrs(resolved), host, port).await
+}
+
+async fn connect_direct_addrs(
+    addrs: &[SocketAddr],
+    host: &str,
+    port: u16,
+) -> anyhow::Result<TcpStream> {
+    let deadline = Instant::now() + DIRECT_CONNECT_TOTAL_TIMEOUT;
+    let mut last_err: Option<anyhow::Error> = None;
+
+    for &addr in addrs {
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            break;
+        };
+        if remaining.is_zero() {
+            break;
+        }
+        let attempt_timeout = remaining.min(DIRECT_ATTEMPT_TIMEOUT);
+        match tokio::time::timeout(attempt_timeout, TcpStream::connect(addr)).await {
+            Ok(Ok(stream)) => return Ok(stream),
+            Ok(Err(err)) => last_err = Some(anyhow::anyhow!("{addr}: {err}")),
+            Err(_) => last_err = Some(anyhow::anyhow!("{addr}: connect timed out")),
+        }
+    }
+
+    Err(last_err.unwrap_or_else(|| anyhow::anyhow!("no address resolved for {host}:{port}")))
 }
 
 async fn connect_via_socks5(
@@ -463,4 +570,58 @@ pub(crate) fn bind_to_device(_socket: &socket2::Socket, dev: &str) -> io::Result
         warn!("SO_BINDTODEVICE is Linux-only; outbound device {dev} is ignored on this OS");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::{Ipv4Addr, Ipv6Addr};
+
+    #[test]
+    fn detects_nat64_prefixes() {
+        assert!(is_nat64_address(IpAddr::V6(
+            "64:ff9b::681a:dcd".parse::<Ipv6Addr>().unwrap()
+        )));
+        assert!(is_nat64_address(IpAddr::V6(
+            "64:ff9b:1::c000:201".parse::<Ipv6Addr>().unwrap()
+        )));
+        assert!(!is_nat64_address(IpAddr::V6(
+            "2a06:98c1:3101::6812:202f".parse::<Ipv6Addr>().unwrap()
+        )));
+        assert!(!is_nat64_address(IpAddr::V4(Ipv4Addr::new(104, 26, 13, 205))));
+    }
+
+    #[test]
+    fn deprioritizes_nat64_and_interleaves_families() {
+        let nat64_1: SocketAddr = "[64:ff9b::ac43:4a98]:443".parse().unwrap();
+        let nat64_2: SocketAddr = "[64:ff9b::681a:dcd]:443".parse().unwrap();
+        let v4_1: SocketAddr = "104.26.12.205:443".parse().unwrap();
+        let v4_2: SocketAddr = "104.26.13.205:443".parse().unwrap();
+        let v6_1: SocketAddr = "[2a06:98c1:3101::6812:202f]:443".parse().unwrap();
+
+        assert_eq!(
+            order_direct_addrs(vec![nat64_1, nat64_2, v4_1, v4_2]),
+            vec![v4_1, v4_2, nat64_1, nat64_2]
+        );
+        assert_eq!(
+            order_direct_addrs(vec![nat64_1, v6_1, v4_1, v4_2]),
+            vec![v6_1, v4_1, v4_2, nat64_1]
+        );
+        assert_eq!(order_direct_addrs(vec![nat64_1]), vec![nat64_1]);
+    }
+
+    #[tokio::test]
+    async fn connect_direct_falls_back_to_next_address() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let live_addr = listener.local_addr().unwrap();
+
+        let dead = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let dead_addr = dead.local_addr().unwrap();
+        drop(dead);
+
+        let stream = connect_direct_addrs(&[dead_addr, live_addr], "localhost", live_addr.port())
+            .await
+            .unwrap();
+        assert_eq!(stream.peer_addr().unwrap(), live_addr);
+    }
 }
